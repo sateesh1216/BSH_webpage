@@ -7,7 +7,7 @@ const PHONE_HREF = "tel:+918886803322";
 const EMAIL = "info.bshtaxiservices@gmail.com";
 const WHATSAPP_HREF = "https://wa.me/918886803322";
 const ADDRESS_LINES = [
-  "36-92-242-532/1, Palanati Colony,",
+  "44-66, Palnati  Colony,",
   "Kancharapalem, Visakhapatnam,",
   "Andhra Pradesh - 530008",
 ];
@@ -24,9 +24,8 @@ export default function ProfileSheet({ open, onClose }: ProfileSheetProps) {
       <div
         onClick={onClose}
         aria-hidden="true"
-        className={`fixed inset-0 z-[10000] bg-slate-900/40 backdrop-blur-sm transition-opacity duration-300 md:hidden ${
-          open ? "opacity-100" : "pointer-events-none opacity-0"
-        }`}
+        className={`fixed inset-0 z-[10000] bg-slate-900/40 backdrop-blur-sm transition-opacity duration-300 md:hidden ${open ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
       />
 
       {/* Sheet */}
@@ -34,9 +33,8 @@ export default function ProfileSheet({ open, onClose }: ProfileSheetProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Contact details"
-        className={`fixed inset-x-0 bottom-0 z-[10001] rounded-t-3xl bg-white p-5 shadow-[0_-8px_40px_rgba(15,23,42,0.18)] transition-transform duration-300 md:hidden ${
-          open ? "translate-y-0" : "translate-y-full"
-        }`}
+        className={`fixed inset-x-0 bottom-0 z-[10001] rounded-t-3xl bg-white p-5 shadow-[0_-8px_40px_rgba(15,23,42,0.18)] transition-transform duration-300 md:hidden ${open ? "translate-y-0" : "translate-y-full"
+          }`}
         style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 1.25rem)" }}
       >
         {/* Grabber */}
