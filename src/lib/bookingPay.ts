@@ -1,0 +1,96 @@
+// =============================================================================
+// Shared helpers for "Book Now" + "Pay Now" outside the home BookingWizard.
+// Uses the SAME fare tables and the SAME backend calls as the home page, so
+// every page behaves identically. The browser never sends the price - the
+// server decides the amount from planA + vehicle_key.
+// =============================================================================
+import {
+  CAR_TYPES,
+  LOCAL_FARES,
+  LOCAL_PACKAGES,
+  TOUR_FARES,
+  TOUR_PACKAGES,
+  type CarId,
+  type LocalPackageId,
+  type TourId,
+} from "../components/booking/BookingWizard";
+import type { TabKey } from "../data/bookingConfig";
+import type { BookingPayload, PayNowPayload } from "./api";
+
+export type { CarId, LocalPackageId, TourId };
+
+/** Map any car / vehicle name used across the site to the payment car id. */
+export function carIdFromName(name?: string | null): CarId | undefined {
+  const n = (name ?? "").toLowerCase();
+  if (!n) return undefined;
+  if (n.includes("crysta")) return "innova_crysta";
+  if (n.includes("tempo") || n.includes("traveller") || n.includes("traveler")) return "tempo_traveller";
+  if (n.includes("ertiga") || n.includes("suv") || n.includes("innova")) return "suv";
+  if (n.includes("dzire") || n.includes("etios") || n.includes("sedan") || n.includes("swift")) return "sedan";
+  return undefined;
+}
+
+/** "8hr-80km" / "8hr - 80km" / "8 Hours" -> "pkg8_80" ; 10hr -> "pkg10_100". */
+export function localPackageFromLabel(label?: string | null): LocalPackageId | undefined {
+  const s = (label ?? "").toLowerCase().replace(/[\s_-]/g, "");
+  if (s.startsWith("8hr") || s.startsWith("8hour") || s.includes("80km")) return "pkg8_80";
+  if (s.startsWith("10hr") || s.startsWith("10hour") || s.includes("100km")) return "pkg10_100";
+  return undefined;
+}
+
+export const SERVICE_TYPE_LABEL: Record<TabKey, string> = {
+  Local: "Local Taxi",
+  Outstation: "Outstation Cab",
+  Airport: "Airport Taxi",
+  Tour: "Tour Package",
+};
+
+/** Online payment is only priced by the server for fixed-fare services. */
+export function isPayable(service: TabKey): boolean {
+  return service === "Local" || service === "Tour";
+}
+
+export function getFixedFare(
+  service: TabKey,
+  carId: CarId,
+  localPackageId: LocalPackageId,
+  tourId: TourId
+): number | null {
+  if (service === "Local") return LOCAL_FARES[carId]?.[localPackageId] ?? null;
+  if (service === "Tour") return TOUR_FARES[tourId]?.[carId] ?? null;
+  return null;
+}
+
+export function formatINR(amount: number | null | undefined) {
+  if (amount === null || amount === undefined) return "—";
+  return `₹${Math.round(amount).toLocaleString("en-IN")}`;
+}
+
+export function cleanIndianMobile(raw: string): string | null {
+  const digits = raw.replace(/\D/g, "");
+  const ten = digits.length > 10 ? digits.slice(-10) : digits;
+  return /^[6-9]\d{9}$/.test(ten) ? ten : null;
+}
+
+export function validateContact(c: { name: string; mobile: string; email: string }): string | null {
+  if (c.name.trim().length < 2) return "Please enter your name.";
+  if (!cleanIndianMobile(c.mobile)) return "Please enter a valid 10-digit mobile number.";
+  const email = c.email.trim();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "Please enter a valid email address.";
+  return null;
+}
+
+/** planA / vehicle_key the server needs for Pay Now (null = not payable online). */
+export function getPayPlan(
+  service: TabKey,
+  carId: CarId,
+  localPackageId: LocalPackageId,
+  tourId: TourId
+): Pick<PayNowPayload, "planA" | "vehicle_key"> | null {
+  if (service === "Local") return { planA: localPackageId, vehicle_key: carId };
+  if (service === "Tour") return { planA: tourId, vehicle_key: carId };
+  return null;
+}
+
+export { CAR_TYPES, LOCAL_PACKAGES, TOUR_PACKAGES };
+export type { BookingPayload };

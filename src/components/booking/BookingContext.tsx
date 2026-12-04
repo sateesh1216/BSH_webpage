@@ -20,7 +20,23 @@ type OpenBookingOptions = {
   drop?: string;
 
   resetTrip?: boolean;
+
+  /** "pay" = opened from a Pay Now button (Pay Now is the primary action). */
+  intent?: "book" | "pay";
+  /** Service to pre-select inside the booking modal. */
+  service?: TabKey;
+  /** Local package id, e.g. "pkg8_80" | "pkg10_100". */
+  localPackageId?: string;
+  /** Tour package id, e.g. "araku_1d". */
+  tourId?: string;
+  /** Car id used by the payment API: sedan | suv | innova_crysta | tempo_traveller. */
+  carId?: string;
 };
+
+export type BookingPreset = Pick<
+  OpenBookingOptions,
+  "intent" | "service" | "localPackageId" | "tourId" | "carId"
+>;
 
 type BookingContextValue = {
   trip: TripDetails;
@@ -37,6 +53,8 @@ type BookingContextValue = {
   setDrop: (value: string) => void;
   setDepartureDate: (value: string) => void;
   setPassengers: (value: string) => void;
+  /** Extra hints passed by the last openBooking() call (Pay Now / package / car). */
+  preset: BookingPreset;
   isOpen: boolean;
   openBooking: (options?: OpenBookingOptions) => void;
   closeBooking: () => void;
@@ -57,6 +75,7 @@ export function BookingProvider({ children }: { children: ReactNode }) {
   const [vehicleName, setVehicleName] = useState<string | undefined>(undefined);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | undefined>(undefined);
   const [isOpen, setIsOpen] = useState(false);
+  const [preset, setPreset] = useState<BookingPreset>({});
 
   const tripType: TabKey = (trip.tripType as TabKey) in TRIP_CONFIG ? (trip.tripType as TabKey) : "Outstation";
   const config = TRIP_CONFIG[tripType];
@@ -104,6 +123,13 @@ export function BookingProvider({ children }: { children: ReactNode }) {
     }
 
     setVehicleName(options?.vehicleName);
+    setPreset({
+      intent: options?.intent,
+      service: options?.service,
+      localPackageId: options?.localPackageId,
+      tourId: options?.tourId,
+      carId: options?.carId,
+    });
 
     if (options?.vehicleName) {
       const match = VEHICLES.find(
@@ -135,6 +161,7 @@ export function BookingProvider({ children }: { children: ReactNode }) {
     setDrop,
     setDepartureDate,
     setPassengers,
+    preset,
     isOpen,
     openBooking,
     closeBooking,

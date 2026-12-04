@@ -13,7 +13,9 @@ import {
   ShieldCheck,
   Star,
   Sparkles,
+  CreditCard,
 } from "lucide-react";
+import { carIdFromName } from "../lib/bookingPay";
 import { useBooking } from "../components/booking/BookingContext";
 import SEO from "../components/seo/SEO";
 
@@ -285,6 +287,19 @@ export default function LocalTaxi() {
     openBooking({ resetTrip: false });
   };
 
+  // Pay Now -> opens the shared modal with Local + this package (+ car) pre-selected.
+  const handlePayNow = (carName?: string) => {
+    setTripType("Local");
+    openBooking({
+      resetTrip: false,
+      intent: "pay",
+      service: "Local",
+      localPackageId: activePkg === "10hr-100km" ? "pkg10_100" : "pkg8_80",
+      carId: carIdFromName(carName),
+      vehicleName: carName,
+    });
+  };
+
   const getWhatsAppLink = (carName: string) =>
     `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
       `Hi BSH Taxi Services, I'd like to book a ${carName} for the ${meta.label} local taxi package in Vizag. Please share availability and fare.`
@@ -397,6 +412,13 @@ export default function LocalTaxi() {
             >
               Book This Package
               <ArrowRight size={18} />
+            </button>
+            <button
+              onClick={() => handlePayNow()}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border-2 border-primary bg-white px-8 py-4 text-base font-semibold text-primary transition-all duration-300 hover:-translate-y-1 hover:bg-primary hover:text-white"
+            >
+              <CreditCard size={18} />
+              Pay Now
             </button>
 
             <a
@@ -566,6 +588,15 @@ export default function LocalTaxi() {
                     <ArrowRight size={15} />
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => handlePayNow(car.name)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary py-3 text-sm font-bold text-white transition hover:bg-blue-700"
+                  >
+                    <CreditCard size={15} />
+                    Pay Now
+                  </button>
+
                   <a
                     href={getWhatsAppLink(car.name)}
                     target="_blank"
@@ -729,6 +760,14 @@ export default function LocalTaxi() {
               >
                 Book Now
                 <ArrowRight size={18} />
+              </button>
+
+              <button
+                onClick={() => handlePayNow()}
+                className="inline-flex items-center gap-2 rounded-xl border-2 border-amber-400 bg-transparent px-8 py-4 font-bold text-amber-300 transition-all duration-300 hover:-translate-y-1 hover:bg-amber-400 hover:text-slate-900"
+              >
+                <CreditCard size={18} />
+                Pay Now
               </button>
 
               <a

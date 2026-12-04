@@ -5,13 +5,12 @@ import { X } from "lucide-react";
 import { useBooking } from "./BookingContext";
 import InstantBookingCard from "./Instantbookingcard";
 
-
 export default function BookingModal() {
   const { isOpen, closeBooking, vehicleName, trip } = useBooking();
 
   // Close on Escape.
   useEffect(() => {
-    if (!isOpen) return; 
+    if (!isOpen) return;
     function handleKey(event: KeyboardEvent) {
       if (event.key === "Escape") closeBooking();
     }
@@ -32,51 +31,36 @@ export default function BookingModal() {
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-9999 flex items-end justify-center sm:items-center sm:p-6">
-      {/* Backdrop */}
-      <button
-        type="button"
-        aria-label="Close booking"
+    <div
+      className="fixed inset-0 z-9999 flex items-end justify-center sm:items-center sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Instant booking"
+    >
+      {/* Backdrop - click outside to close */}
+      <div
+        aria-hidden
         onClick={closeBooking}
-        className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm"
+        className="bk-backdrop absolute inset-0 bg-slate-900/60 backdrop-blur-sm"
       />
 
-      {/* Card — bottom sheet on mobile, centered card from `sm` up */}
-      <div className="relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-h-[85vh] sm:w-full sm:max-w-md sm:rounded-3xl">
-        {/* Drag-handle hint — mobile only, signals "this sheet can be dismissed" */}
-        <div className="flex shrink-0 justify-center bg-linear-to-br from-blue-600 via-blue-700 to-indigo-700 pt-2.5 sm:hidden">
-          <span className="h-1.25 w-10 rounded-full bg-white/40" />
-        </div>
+      {/* Bottom sheet on mobile, wide two-pane dialog from sm up */}
+      <div className="bk-sheet relative flex h-[92vh] w-full flex-col overflow-hidden rounded-t-[24px] bg-white shadow-2xl sm:h-[680px] sm:max-h-[90vh] sm:max-w-4xl sm:rounded-[24px]">
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={closeBooking}
+          className="absolute right-3 top-3 z-30 grid h-10 w-10 cursor-pointer place-items-center rounded-full bg-white text-slate-700 shadow-md ring-1 ring-slate-200 transition-all hover:bg-slate-100 hover:text-slate-900 active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:right-4 sm:top-4"
+        >
+          <X size={18} strokeWidth={2.5} />
+        </button>
 
-        {/* Header */}
-        <div className="relative shrink-0 bg-linear-to-br from-blue-600 via-blue-700 to-indigo-700 px-5 pb-5 pt-3 text-white sm:px-6 sm:pt-6">
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={closeBooking}
-            className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:right-4 sm:top-4 sm:h-8 sm:w-8"
-          >
-            <X size={16} />
-          </button>
-          <p className="text-xs font-semibold uppercase tracking-widest text-blue-100">
-            Instant Booking
-          </p>
-          <h2 className="mt-1 pr-10 text-lg font-extrabold tracking-tight sm:text-xl">
-            {vehicleName ? vehicleName : "Reserve a taxi in minutes"}
-          </h2>
-          <p className="mt-1 text-sm text-blue-100">
-            Fill in a few details, we'll confirm on WhatsApp.
-          </p>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white pb-[env(safe-area-inset-bottom)]">
-          <InstantBookingCard
-            vehicleName={vehicleName}
-            initialPickup={trip.pickup}
-            initialDrop={trip.drop}
-            onClose={closeBooking}
-          />
-        </div>
+        <InstantBookingCard
+          vehicleName={vehicleName}
+          initialPickup={trip.pickup}
+          initialDrop={trip.drop}
+          onClose={closeBooking}
+        />
       </div>
     </div>,
     document.body

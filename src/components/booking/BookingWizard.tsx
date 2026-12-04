@@ -43,7 +43,7 @@ const TempoTravellerImg = "/assets/icons_cars/17-seater-tempo-traveller-bshtaxis
 // or multiplied. To change a price, just edit the number in the tables below.
 // =============================================================================
 
-const CAR_TYPES = [
+export const CAR_TYPES = [
   {
     id: "sedan",
     name: "Dzire, Etios",
@@ -78,19 +78,19 @@ const CAR_TYPES = [
   },
 ] as const;
 
-type CarId = (typeof CAR_TYPES)[number]["id"];
+export type CarId = (typeof CAR_TYPES)[number]["id"];
 type CarType = (typeof CAR_TYPES)[number];
 
 // ---- LOCAL package definitions (label/description only — prices live below) ----
-const LOCAL_PACKAGES = [
+export const LOCAL_PACKAGES = [
   { id: "pkg8_80", label: "8 Hours / 80 KM", description: "Ideal for local city travel" },
   { id: "pkg10_100", label: "10 Hours / 100 KM", description: "More time, more places" },
 ] as const;
 
-type LocalPackageId = (typeof LOCAL_PACKAGES)[number]["id"];
+export type LocalPackageId = (typeof LOCAL_PACKAGES)[number]["id"];
 
 // ---- FIXED local fares: [carId][packageId] -> price. Edit freely. ----
-const LOCAL_FARES: Record<CarId, Record<LocalPackageId, number>> = {
+export const LOCAL_FARES: Record<CarId, Record<LocalPackageId, number>> = {
   sedan: { pkg8_80: 2500, pkg10_100: 3000 },
   suv: { pkg8_80: 3200, pkg10_100: 3800 },
   innova_crysta: { pkg8_80: 3500, pkg10_100: 4000 },
@@ -131,7 +131,7 @@ const POPULAR_DROP_PLACES = [
 ];
 
 // ---- TOUR packages: metadata only — prices live in TOUR_FARES below ----
-const TOUR_PACKAGES = [
+export const TOUR_PACKAGES = [
   {
     id: "araku_1d",
     name: "Araku Valley 1Day Trip",
@@ -291,10 +291,10 @@ const TOUR_PACKAGES = [
   },
 ] as const;
 
-type TourId = (typeof TOUR_PACKAGES)[number]["id"];
+export type TourId = (typeof TOUR_PACKAGES)[number]["id"];
 
 // ---- FIXED tour fares: [tourId][carId] -> price. Edit freely. ----
-const TOUR_FARES: Record<TourId, Record<CarId, number>> = {
+export const TOUR_FARES: Record<TourId, Record<CarId, number>> = {
   araku_1d: { sedan: 5000, suv: 6500, innova_crysta: 8000, tempo_traveller: 12000 },
   araku_2d: { sedan: 10000, suv: 12000, innova_crysta: 15000, tempo_traveller: 18999 },
   "araku & lambasingi_2d": { sedan: 10000, suv: 12000, innova_crysta: 15000, tempo_traveller: 18999 },
@@ -305,7 +305,7 @@ const TOUR_FARES: Record<TourId, Record<CarId, number>> = {
 
 // ---- Terms & Conditions — shown in the confirm modal and appended to every
 // WhatsApp booking message. Edit freely; each string becomes one numbered line. ----
-const TERMS_AND_CONDITIONS = [
+export const TERMS_AND_CONDITIONS = [
   "Toll charges and parking fees and Driver food and entry fees are not included.",
   "Driver Batta is optional.",
   "During standby and ghat roads, AC will be switched off.",

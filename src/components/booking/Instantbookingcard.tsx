@@ -1,27 +1,57 @@
-import { useState } from "react";
+import { useState, type ElementType, type ReactNode } from "react";
 import {
   MapPin,
   Calendar as CalendarIcon,
   Clock,
   User,
   Phone,
+  Mail,
   MessageCircle,
   ShieldCheck,
   Car,
   Check,
   Users,
+  CreditCard,
+  Send,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  ArrowLeftRight,
+  Navigation,
+  Plane,
+  Briefcase,
+  ArrowRight,
+  Zap,
 } from "lucide-react";
 
 import LocationAutocomplete, {
   POPULAR_PICKUP_PLACES,
   POPULAR_DROP_PLACES,
 } from "./LocationAutocomplete";
+import { useBooking } from "./BookingContext";
 import {
   SUPPORT_PHONE,
   SUPPORT_PHONE_DISPLAY,
-  VEHICLES,
   makeBookingId,
+  type TabKey,
 } from "../../data/bookingConfig";
+import { submitEnquiry, startPayNow, type BookingPayload } from "../../lib/api";
+import {
+  CAR_TYPES,
+  LOCAL_PACKAGES,
+  TOUR_PACKAGES,
+  SERVICE_TYPE_LABEL,
+  carIdFromName,
+  cleanIndianMobile,
+  formatINR,
+  getFixedFare,
+  getPayPlan,
+  isPayable,
+  validateContact,
+  type CarId,
+  type LocalPackageId,
+  type TourId,
+} from "../../lib/bookingPay";
 
 interface InstantBookingCardProps {
   /** Pre-filled when opened from a specific fleet card's "Book Now". */
@@ -33,10 +63,70 @@ interface InstantBookingCardProps {
   onClose: () => void;
 }
 
-// Shared input classes — text-base (16px) below the sm breakpoint is
-// intentional: any input font-size under 16px makes iOS Safari
-// auto-zoom the whole page on focus, which is jarring on a modal form.
-const INPUT_TEXT = "text-base sm:text-xs";
+// text-base (16px) below sm: avoids iOS Safari auto-zoom on input focus.
+const INPUT_TEXT = "text-base sm:text-sm";
+const LABEL_CLS = "mb-1.5 block text-xs font-semibold text-slate-600";
+const BOX_CLS =
+  "flex items-center gap-3 rounded-xl border bg-white px-3.5 py-3 shadow-sm transition-all duration-150 focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/10";
+const BOX_OK = "border-slate-300";
+const BOX_BAD = "border-red-400 ring-4 ring-red-100";
+const ICON_CLS = "flex h-5 w-5 shrink-0 items-center justify-center text-primary";
+
+const SERVICES: { key: TabKey; label: string; icon: ElementType; sub: string }[] = [
+  { key: "Local", label: "Local", icon: Car, sub: "City hourly" },
+  { key: "Outstation", label: "Outstation", icon: Navigation, sub: "One way / round" },
+  { key: "Airport", label: "Airport", icon: Plane, sub: "Pickup & drop" },
+  { key: "Tour", label: "Tour", icon: Briefcase, sub: "Packages" },
+];
+
+const STEPS = ["Trip", "Ride", "Confirm"];
+
+function Field({
+  id,
+  label,
+  icon: Icon,
+  invalid,
+  children,
+}: {
+  id: string;
+  label: string;
+  icon: ElementType;
+  invalid?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className={LABEL_CLS}>
+        {label}
+      </label>
+      <div className={`${BOX_CLS} ${invalid ? BOX_BAD : BOX_OK}`}>
+        <span className={ICON_CLS}>
+          <Icon size={16} />
+        </span>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function SummaryRow({ label, value }: { label: string; value?: string | null }) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-2 text-sm">
+      <span className="shrink-0 text-white/50">{label}</span>
+      <span className="text-right font-semibold text-white">{value || "—"}</span>
+    </div>
+  );
+}
+
+const AIRPORT = "Visakhapatnam Airport (VTZ)";
+
+function formatTime12h(t: string) {
+  const [hStr, mStr] = t.split(":");
+  const h = Number(hStr);
+  const period = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${mStr} ${period}`;
+}
 
 export default function InstantBookingCard({
   vehicleName,
@@ -44,261 +134,791 @@ export default function InstantBookingCard({
   initialDrop,
   onClose,
 }: InstantBookingCardProps) {
-  const [pickup, setPickup] = useState(initialPickup?.trim() ? initialPickup : "Visakhapatnam");
-  const [drop, setDrop] = useState(initialDrop ?? "");
+  const { trip, preset } = useBooking();
 
-  const [selectedVehicleId, setSelectedVehicleId] = useState<string | undefined>(
-    () => VEHICLES.find((v) => v.name.toLowerCase() === vehicleName?.toLowerCase())?.id
+  const [service, setService] = useState<TabKey>(
+    () => preset.service ?? ((trip.tripType as TabKey) || "Outstation")
   );
-  const [date, setDate] = useState("");
-  const [time, setTime] = useState("");
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [sent, setSent] = useState(false);
+  const [carId, setCarId] = useState<CarId | undefined>(
+    () => (preset.carId as CarId | undefined) ?? carIdFromName(vehicleName)
+  );
+  const [localPackageId, setLocalPackageId] = useState<LocalPackageId>(
+    () => (preset.localPackageId as LocalPackageId | undefined) ?? LOCAL_PACKAGES[0].id
+  );
+  const [tourId, setTourId] = useState<TourId>(
+    () => (preset.tourId as TourId | undefined) ?? TOUR_PACKAGES[0].id
+  );
 
   const todayIso = new Date().toISOString().split("T")[0];
-  const selectedVehicle = VEHICLES.find((v) => v.id === selectedVehicleId) ?? null;
+  const [pickup, setPickup] = useState(initialPickup?.trim() ? initialPickup : "Visakhapatnam");
+  const [drop, setDrop] = useState(initialDrop ?? "");
+  const [roundTrip, setRoundTrip] = useState(false);
+  const [airportDirection, setAirportDirection] = useState<"fromAirport" | "toAirport">("fromAirport");
+  const [airportOther, setAirportOther] = useState("");
+  const [date, setDate] = useState(todayIso);
+  const [time, setTime] = useState("");
 
-  // Format "14:30" -> "2:30 PM" for a friendlier WhatsApp message.
-  function formatTime12h(t: string) {
-    const [hStr, mStr] = t.split(":");
-    const h = Number(hStr);
-    const period = h >= 12 ? "PM" : "AM";
-    const h12 = h % 12 === 0 ? 12 : h % 12;
-    return `${h12}:${mStr} ${period}`;
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+
+  const [busy, setBusy] = useState<null | "pay" | "enquiry">(null);
+  const [error, setError] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
+  const [step, setStep] = useState(0);
+  const [sentRef, setSentRef] = useState<string | null>(null);
+
+  const car = CAR_TYPES.find((c) => c.id === carId) ?? null;
+  const tourPkg = TOUR_PACKAGES.find((t) => t.id === tourId) ?? TOUR_PACKAGES[0];
+  const localPkg = LOCAL_PACKAGES.find((p) => p.id === localPackageId) ?? LOCAL_PACKAGES[0];
+  const payable = isPayable(service);
+  const fare = carId ? getFixedFare(service, carId, localPackageId, tourId) : null;
+
+  const airportPickup = airportDirection === "fromAirport" ? AIRPORT : airportOther;
+  const airportDrop = airportDirection === "fromAirport" ? airportOther : AIRPORT;
+
+  function changeService(next: TabKey) {
+    setService(next);
+    setError(null);
   }
 
-  const canSubmit =
-    pickup.trim().length > 0 &&
-    drop.trim().length > 0 &&
-    !!selectedVehicleId &&
-    date.trim().length > 0 &&
-    time.trim().length > 0 &&
-    name.trim().length > 0 &&
-    phone.trim().length >= 10;
+  // ---- validation (same rules as the home wizard) ----
+  function validateTripFields(): string | null {
+    if (service === "Local" && pickup.trim().length < 3) return "Please enter a pickup location.";
+    if (service === "Outstation") {
+      if (pickup.trim().length < 3) return "Please enter a pickup location.";
+      if (drop.trim().length < 3) return "Please enter a drop location.";
+    }
+    if (service === "Airport" && airportOther.trim().length < 3)
+      return airportDirection === "fromAirport"
+        ? "Please enter a drop location."
+        : "Please enter a pickup location.";
+    if (!date) return "Please choose a travel date.";
+    if (service !== "Tour" && !time) return "Please choose a pickup time.";
+    return null;
+  }
 
-  function handleSubmit() {
-    if (!canSubmit) return;
+  function validateTrip(): string | null {
+    return validateTripFields() ?? (!carId ? "Please choose a vehicle." : null);
+  }
 
-    const bookingId = makeBookingId();
+  function validateAll(): string | null {
+    const problem = validateTrip() ?? validateContact({ name, mobile: phone, email });
+    if (problem) setSubmitted(true);
+    return problem;
+  }
+
+  // Inline field state (red highlight only after the first failed attempt)
+  const badName = submitted && name.trim().length < 2;
+  const badPhone = submitted && !cleanIndianMobile(phone);
+  const badEmail = submitted && email.trim() !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const badTime = submitted && service !== "Tour" && !time;
+
+  function buildPayload(): BookingPayload {
+    const base = {
+      customer_name: name.trim(),
+      mobile: phone.trim(),
+      customer_email: email.trim() || undefined,
+      vehicle: car?.name,
+      passengers: car?.seats,
+      travel_date: date,
+      travel_time: time || undefined,
+    };
+    if (service === "Local") {
+      return {
+        ...base,
+        service_type: SERVICE_TYPE_LABEL.Local,
+        pickup_location: pickup.trim(),
+        drop_location: pickup.trim(),
+        notes: `Local package: ${localPkg.label}. Fare shown on website: ${formatINR(fare)}. Booked from website.`,
+      };
+    }
+    if (service === "Outstation") {
+      return {
+        ...base,
+        service_type: SERVICE_TYPE_LABEL.Outstation,
+        pickup_location: pickup.trim(),
+        drop_location: drop.trim(),
+        notes: `${roundTrip ? "Round Trip" : "One Way"}. Fare to be confirmed on call. Booked from website.`,
+      };
+    }
+    if (service === "Airport") {
+      return {
+        ...base,
+        service_type: SERVICE_TYPE_LABEL.Airport,
+        pickup_location: airportPickup.trim(),
+        drop_location: airportDrop.trim(),
+        notes: `${airportDirection === "fromAirport" ? "Airport to City" : "City to Airport"}. Fare to be confirmed on call. Booked from website.`,
+      };
+    }
+    return {
+      ...base,
+      service_type: SERVICE_TYPE_LABEL.Tour,
+      tour_package_type: tourPkg.name,
+      notes: `Tour: ${tourPkg.name} (${tourPkg.days}D/${tourPkg.nights}N). Fare shown on website: ${formatINR(fare)}. Booked from website.`,
+    };
+  }
+
+  // ---- Book Now -> POST /api/enquiries ----
+  async function handleEnquiry() {
+    if (busy) return;
+    const problem = validateAll();
+    if (problem) return setError(problem);
+    setError(null);
+    setBusy("enquiry");
+    try {
+      const res = await submitEnquiry(buildPayload());
+      setSentRef(res.enquiry?.enquiry_number ?? "");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to send your booking request.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // ---- Pay Now -> POST /api/payments/booking-now -> gateway ----
+  async function handlePayNow() {
+    if (busy) return;
+    const problem = validateAll();
+    if (problem) return setError(problem);
+    const plan = carId ? getPayPlan(service, carId, localPackageId, tourId) : null;
+    if (!plan) {
+      return setError(
+        "Online payment works for Local and Tour packages (fixed fare). Switch to Local/Tour above, or tap Book Now and we will confirm the Outstation/Airport fare."
+      );
+    }
+    setError(null);
+    setBusy("pay");
+    try {
+      const res = await startPayNow({ ...buildPayload(), ...plan });
+      if (!/^https?:\/\//i.test(res.redirectUrl || "")) {
+        throw new Error("Could not open the payment page. Please try again.");
+      }
+      window.location.assign(res.redirectUrl);
+      // keep "Redirecting..." state - the browser is leaving this page
+    } catch (e) {
+      setBusy(null);
+      setError(e instanceof Error ? e.message : "Unable to start the payment.");
+    }
+  }
+
+  // ---- WhatsApp (unchanged behaviour) ----
+  function handleWhatsApp() {
+    const problem = validateAll();
+    if (problem) return setError(problem);
+    setError(null);
+    const p = buildPayload();
     const lines = [
       "Hi BSH Taxi Services, I'd like to book a ride:",
-      `*Booking ID:* ${bookingId}`,
-      `*Name:* ${name}`,
-      `*Phone:* ${phone}`,
-      `*Pickup:* ${pickup}`,
-      `*Drop:* ${drop}`,
+      `*Booking ID:* ${makeBookingId()}`,
+      `*Name:* ${name.trim()}`,
+      `*Phone:* ${phone.trim()}`,
+      `*Service:* ${p.service_type}`,
+      service === "Tour" ? `*Package:* ${tourPkg.name}` : null,
+      service === "Local" ? `*Package:* ${localPkg.label}` : null,
+      p.pickup_location ? `*Pickup:* ${p.pickup_location}` : null,
+      service !== "Local" && p.drop_location ? `*Drop:* ${p.drop_location}` : null,
       `*Date:* ${date}`,
-      `*Time:* ${formatTime12h(time)}`,
-      selectedVehicle ? `*Preferred Vehicle:* ${selectedVehicle.name}` : null,
+      time ? `*Time:* ${formatTime12h(time)}` : null,
+      car ? `*Preferred Vehicle:* ${car.name}` : null,
+      fare !== null ? `*Fare:* ${formatINR(fare)}` : null,
       "Please confirm my booking.",
     ].filter(Boolean);
-
-    const message = encodeURIComponent(lines.join("\n"));
-    window.open(`https://wa.me/${SUPPORT_PHONE}?text=${message}`, "_blank", "noopener,noreferrer");
-    setSent(true);
+    window.open(
+      `https://wa.me/${SUPPORT_PHONE}?text=${encodeURIComponent(lines.join("\n"))}`,
+      "_blank",
+      "noopener,noreferrer"
+    );
   }
 
-  // Success state, shown right after the WhatsApp tab opens.
-  if (sent) {
+  // ---- Success screen after Book Now ----
+  if (sentRef !== null) {
     return (
-      <div className="p-6 text-center sm:p-10">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 ring-8 ring-emerald-50/60">
-          <MessageCircle size={26} className="text-emerald-500" />
+      <div className="flex flex-1 flex-col items-center justify-center bg-white px-6 py-12 text-center">
+        <div className="bk-check grid h-20 w-20 place-items-center rounded-full bg-emerald-500 text-white shadow-xl shadow-emerald-500/30">
+          <Check size={40} strokeWidth={3} />
         </div>
-        <h3 className="mt-4 text-lg font-extrabold text-slate-900">Request Sent!</h3>
-        <p className="mx-auto mt-1 max-w-xs text-sm text-slate-500">
-          We've opened WhatsApp with your booking details. Our team will confirm your ride shortly.
+        <h3 className="mt-5 text-2xl font-extrabold tracking-tight text-slate-900">Booking request sent!</h3>
+        <p className="mt-1 text-sm text-slate-500">Our team will call you shortly to confirm.</p>
+        {sentRef && (
+          <div className="mt-5 rounded-xl border-2 border-dashed border-slate-200 px-6 py-3">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Reference</p>
+            <p className="text-lg font-extrabold tracking-wide text-slate-900">{sentRef}</p>
+          </div>
+        )}
+        <p className="mt-4 max-w-xs text-sm text-slate-500">
+          {name.trim().split(" ")[0]}, we will call{" "}
+          <span className="font-bold text-slate-800">{cleanIndianMobile(phone)}</span>.
         </p>
         <button
           type="button"
           onClick={onClose}
-          className="mt-5 w-full rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-50 active:scale-[0.99] sm:w-auto sm:py-2.5"
+          className="mt-6 w-full max-w-xs rounded-xl bg-slate-900 py-3.5 text-sm font-bold text-white"
         >
-          Close
+          Done
+        </button>
+        <button
+          type="button"
+          onClick={handleWhatsApp}
+          className="mt-2 flex items-center gap-2 py-2 text-sm font-semibold text-emerald-600"
+        >
+          <MessageCircle size={16} /> Also chat on WhatsApp
         </button>
       </div>
     );
   }
 
+  const spinner = <Loader2 size={18} className="animate-spin" />;
+  const rideLabel = car?.name ?? null;
+  const routeFrom = service === "Airport" ? airportPickup : pickup;
+  const routeTo =
+    service === "Local" ? "Local city trip" : service === "Tour" ? tourPkg.name : service === "Airport" ? airportDrop : drop;
+  const whenLabel = date ? `${date}${time ? " · " + formatTime12h(time) : ""}` : null;
+
+  function goNext() {
+    if (step === 0) {
+      const p = validateTripFields();
+      if (p) {
+        setSubmitted(true);
+        return setError(p);
+      }
+    }
+    if (step === 1 && !carId) return setError("Please choose a vehicle.");
+    setError(null);
+    setStep((s) => Math.min(2, s + 1));
+  }
+
   return (
-    <div className="p-4 sm:p-6">
-      <div className="space-y-3.5">
-        <LocationAutocomplete
-          id="instant-pickup"
-          label="Pickup Location"
-          value={pickup}
-          onChange={(v) => setPickup(v)}
-          placeholder="Enter pickup location"
-          icon={MapPin}
-          limitToVizag
-          popularPlaces={POPULAR_PICKUP_PLACES}
+    <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+      {/* ===================== SUMMARY PANE ===================== */}
+      <aside className="relative shrink-0 overflow-hidden bg-slate-900 text-white sm:flex sm:w-[300px] sm:flex-col sm:justify-between">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -left-16 -top-16 h-56 w-56 rounded-full bg-primary/40 blur-3xl"
         />
 
-        <LocationAutocomplete
-          id="instant-drop"
-          label="Drop Location"
-          value={drop}
-          onChange={(v) => setDrop(v)}
-          placeholder="Enter drop location"
-          icon={MapPin}
-          popularPlaces={POPULAR_DROP_PLACES}
-        />
+        {/* mobile compact strip */}
+        <div className="relative flex items-center justify-between gap-3 px-5 py-3 pr-16 sm:hidden">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">
+              {preset.intent === "pay" ? "Pay & Book" : "Instant Booking"}
+            </p>
+            <p className="truncate text-sm font-extrabold">{SERVICES.find((s) => s.key === service)?.label} trip</p>
+          </div>
+          <div className="text-right">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">Fare</p>
+            <p className="text-base font-extrabold">{payable ? formatINR(fare) : "On call"}</p>
+          </div>
+        </div>
 
-        <div>
-          <label className="mb-1.5 flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500">
-            Choose Vehicle *
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            {VEHICLES.map((v) => {
-              const active = selectedVehicleId === v.id;
-              return (
+        {/* desktop full panel */}
+        <div className="relative hidden flex-col p-6 sm:flex">
+          <span className="inline-flex w-fit items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wider text-white/80">
+            <Zap size={11} className="fill-white" />
+            {preset.intent === "pay" ? "Pay & Book" : "Instant Booking"}
+          </span>
+          <h2 className="mt-3 text-2xl font-extrabold leading-tight tracking-tight">
+            {vehicleName ?? "Your ride, confirmed in minutes"}
+          </h2>
+
+          <div className="mt-5 grid h-28 place-items-center rounded-2xl bg-white/5 ring-1 ring-white/10">
+            {car ? (
+              <img src={car.image} alt={car.name} className="h-24 w-auto object-contain drop-shadow-xl" />
+            ) : (
+              <Car size={44} className="text-white/25" />
+            )}
+          </div>
+
+          <div className="mt-4 divide-y divide-dashed divide-white/15">
+            <SummaryRow label="Service" value={SERVICES.find((s) => s.key === service)?.label} />
+            <SummaryRow label="From" value={routeFrom} />
+            <SummaryRow label={service === "Tour" ? "Package" : "To"} value={routeTo} />
+            {service === "Local" && <SummaryRow label="Package" value={localPkg.label} />}
+            <SummaryRow label="When" value={whenLabel} />
+            <SummaryRow label="Ride" value={rideLabel} />
+          </div>
+        </div>
+
+        <div className="relative hidden p-6 pt-0 sm:block">
+          <div className="rounded-2xl bg-white/10 p-4 ring-1 ring-white/10">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">
+              {payable ? "Total fare" : "Fare"}
+            </p>
+            {payable ? (
+              <p className="text-3xl font-extrabold tracking-tight">
+                {fare !== null ? formatINR(fare) : <span className="text-base font-medium text-white/50">Choose a ride</span>}
+              </p>
+            ) : (
+              <p className="text-lg font-bold text-amber-300">Confirmed on call</p>
+            )}
+            <p className="mt-1 text-[11px] text-white/50">Tolls, parking &amp; waiting extra.</p>
+          </div>
+          <a
+            href={`tel:+${SUPPORT_PHONE}`}
+            className="mt-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-white/60 hover:text-white"
+          >
+            <Phone size={12} /> {SUPPORT_PHONE_DISPLAY}
+          </a>
+        </div>
+      </aside>
+
+      {/* ===================== MAIN PANE ===================== */}
+      <div className="flex min-h-0 flex-1 flex-col bg-white">
+        {/* Stepper */}
+        <ol className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-5 py-3.5 pr-16 sm:px-8 sm:pr-16">
+          {STEPS.map((label, i) => {
+            const done = i < step;
+            const active = i === step;
+            return (
+              <li key={label} className="flex flex-1 items-center gap-2 last:flex-none">
                 <button
-                  key={v.id}
                   type="button"
-                  onClick={() => setSelectedVehicleId(v.id)}
-                  className={`relative flex min-h-13 items-center gap-2 rounded-xl border px-2.5 py-2.5 text-left transition-all duration-150 active:scale-[0.98] ${
-                    active
-                      ? "border-primary bg-primary/6 ring-1 ring-primary/25"
-                      : "border-slate-200 bg-white hover:border-primary/40"
-                  }`}
+                  disabled={i > step}
+                  onClick={() => i < step && setStep(i)}
+                  className="flex items-center gap-2 disabled:cursor-default"
                 >
-                  {active && (
-                    <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-white">
-                      <Check size={10} strokeWidth={3} />
-                    </span>
-                  )}
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-primary/12 to-primary/5 text-primary">
-                    <Car size={15} />
+                  <span
+                    className={`grid h-7 w-7 place-items-center rounded-full text-xs font-bold transition-colors ${
+                      done
+                        ? "bg-emerald-500 text-white"
+                        : active
+                          ? "bg-primary text-white ring-4 ring-primary/15"
+                          : "bg-slate-100 text-slate-400"
+                    }`}
+                  >
+                    {done ? <Check size={14} strokeWidth={3} /> : i + 1}
                   </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-xs font-bold text-slate-900">{v.name}</span>
-                    <span className="flex items-center gap-1 text-[10.5px] text-slate-500">
-                      <Users size={10} /> {v.seats}
-                    </span>
-                  </span>
+                  <span className={`text-xs font-bold ${active ? "text-slate-900" : "text-slate-400"}`}>{label}</span>
                 </button>
-              );
-            })}
-          </div>
+                {i < STEPS.length - 1 && (
+                  <span className={`h-0.5 flex-1 rounded-full ${done ? "bg-emerald-500" : "bg-slate-100"}`} />
+                )}
+              </li>
+            );
+          })}
+        </ol>
+
+        {/* Step content */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-8">
+          {/* -------- STEP 1: TRIP -------- */}
+          {step === 0 && (
+            <div className="space-y-5">
+              <div>
+                <h3 className="text-lg font-extrabold tracking-tight text-slate-900">What kind of trip?</h3>
+                <div className="mt-3 grid grid-cols-2 gap-2.5">
+                  {SERVICES.map(({ key, label, icon: Icon, sub }) => {
+                    const active = service === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => changeService(key)}
+                        className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-all active:scale-[0.98] ${
+                          active
+                            ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg ${
+                            active ? "bg-primary text-white" : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          <Icon size={18} />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-bold text-slate-900">{label}</span>
+                          <span className="block truncate text-[11px] text-slate-500">{sub}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-3.5">
+                {service === "Local" && (
+                  <>
+                    <LocationAutocomplete
+                      id="instant-pickup"
+                      label="Pickup Location"
+                      value={pickup}
+                      onChange={setPickup}
+                      placeholder="Enter pickup location"
+                      icon={MapPin}
+                      limitToVizag
+                      popularPlaces={POPULAR_PICKUP_PLACES}
+                    />
+                    <div>
+                      <span className={LABEL_CLS}>Package</span>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {LOCAL_PACKAGES.map((p) => {
+                          const active = localPackageId === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => setLocalPackageId(p.id)}
+                              className={`rounded-xl border p-3 text-left transition-all ${
+                                active
+                                  ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                                  : "border-slate-200 hover:border-slate-300"
+                              }`}
+                            >
+                              <span className="block text-sm font-bold text-slate-900">{p.label}</span>
+                              <span className="block text-[11px] text-slate-500">{p.description}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {service === "Outstation" && (
+                  <>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {[
+                        { v: false, l: "One Way" },
+                        { v: true, l: "Round Trip" },
+                      ].map((o) => (
+                        <button
+                          key={o.l}
+                          type="button"
+                          onClick={() => setRoundTrip(o.v)}
+                          className={`rounded-xl border py-2.5 text-sm font-bold transition-all ${
+                            roundTrip === o.v
+                              ? "border-primary bg-primary/5 text-primary ring-2 ring-primary/20"
+                              : "border-slate-200 text-slate-600 hover:border-slate-300"
+                          }`}
+                        >
+                          {o.l}
+                        </button>
+                      ))}
+                    </div>
+                    <LocationAutocomplete
+                      id="instant-pickup"
+                      label="Pickup Location"
+                      value={pickup}
+                      onChange={setPickup}
+                      placeholder="Enter pickup location"
+                      icon={MapPin}
+                      limitToVizag
+                      popularPlaces={POPULAR_PICKUP_PLACES}
+                    />
+                    <LocationAutocomplete
+                      id="instant-drop"
+                      label="Drop Location"
+                      value={drop}
+                      onChange={setDrop}
+                      placeholder="Enter drop location"
+                      icon={MapPin}
+                      popularPlaces={POPULAR_DROP_PLACES}
+                    />
+                  </>
+                )}
+
+                {service === "Airport" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAirportDirection((d) => (d === "fromAirport" ? "toAirport" : "fromAirport"))
+                      }
+                      className="flex w-full items-center justify-between rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm font-bold text-primary"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Plane size={16} />
+                        {airportDirection === "fromAirport" ? "Airport → City" : "City → Airport"}
+                      </span>
+                      <ArrowLeftRight size={16} />
+                    </button>
+                    <LocationAutocomplete
+                      id="instant-airport-other"
+                      label={airportDirection === "fromAirport" ? "Drop Location" : "Pickup Location"}
+                      value={airportOther}
+                      onChange={setAirportOther}
+                      placeholder="Enter location in Vizag"
+                      icon={MapPin}
+                      limitToVizag
+                      popularPlaces={POPULAR_PICKUP_PLACES}
+                    />
+                  </>
+                )}
+
+                {service === "Tour" && (
+                  <div>
+                    <span className={LABEL_CLS}>Tour package</span>
+                    <div className="space-y-2">
+                      {TOUR_PACKAGES.map((tp) => {
+                        const active = tourId === tp.id;
+                        return (
+                          <button
+                            key={tp.id}
+                            type="button"
+                            onClick={() => setTourId(tp.id)}
+                            className={`flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-all ${
+                              active
+                                ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                                : "border-slate-200 hover:border-slate-300"
+                            }`}
+                          >
+                            <span
+                              className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${
+                                active ? "border-primary bg-primary text-white" : "border-slate-300"
+                              }`}
+                            >
+                              {active && <Check size={11} strokeWidth={4} />}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-bold text-slate-900">{tp.name}</span>
+                              <span className="block truncate text-[11px] text-slate-500">{tp.description}</span>
+                            </span>
+                            <span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-600">
+                              {tp.days}D/{tp.nights}N
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className={`grid gap-3 ${service === "Tour" ? "" : "grid-cols-2"}`}>
+                  <Field id="instant-date" label="Travel date" icon={CalendarIcon}>
+                    <input
+                      id="instant-date"
+                      type="date"
+                      min={todayIso}
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                      className={`w-full min-w-0 bg-transparent font-medium text-slate-800 outline-none ${INPUT_TEXT}`}
+                    />
+                  </Field>
+                  {service !== "Tour" && (
+                    <Field id="instant-time" label="Pickup time" icon={Clock} invalid={badTime}>
+                      <input
+                        id="instant-time"
+                        type="time"
+                        value={time}
+                        onChange={(e) => setTime(e.target.value)}
+                        className={`w-full min-w-0 bg-transparent font-medium text-slate-800 outline-none ${INPUT_TEXT}`}
+                      />
+                    </Field>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* -------- STEP 2: RIDE -------- */}
+          {step === 1 && (
+            <div>
+              <h3 className="text-lg font-extrabold tracking-tight text-slate-900">Choose your vehicle</h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {payable ? "Fixed fares for your selected package." : "Fare for this trip is confirmed on call."}
+              </p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {CAR_TYPES.map((v) => {
+                  const active = carId === v.id;
+                  const price = payable ? getFixedFare(service, v.id, localPackageId, tourId) : null;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => {
+                        setCarId(v.id);
+                        setError(null);
+                      }}
+                      className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-white text-left transition-all duration-150 active:scale-[0.99] ${
+                        active
+                          ? "border-primary shadow-lg shadow-primary/15 ring-2 ring-primary/25"
+                          : "border-slate-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md"
+                      }`}
+                    >
+                      {active && (
+                        <span className="absolute right-2.5 top-2.5 z-10 grid h-6 w-6 place-items-center rounded-full bg-primary text-white shadow">
+                          <Check size={13} strokeWidth={3} />
+                        </span>
+                      )}
+                      <span className="grid h-28 place-items-center bg-linear-to-b from-slate-100 to-white">
+                        <img
+                          src={v.image}
+                          alt={v.name}
+                          loading="lazy"
+                          className="h-24 w-auto object-contain transition-transform duration-300 group-hover:scale-105"
+                        />
+                      </span>
+                      <span className="flex items-end justify-between gap-2 p-3.5">
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-extrabold text-slate-900">{v.name}</span>
+                          <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                            <Users size={11} /> {v.seats} seats · AC
+                          </span>
+                        </span>
+                        {price !== null && (
+                          <span className="shrink-0 text-base font-extrabold text-primary">{formatINR(price)}</span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* -------- STEP 3: CONFIRM -------- */}
+          {step === 2 && (
+            <div className="space-y-5">
+              <div>
+                <h3 className="text-lg font-extrabold tracking-tight text-slate-900">Your details</h3>
+                <p className="mt-0.5 text-xs text-slate-500">We use these to confirm your booking and send the receipt.</p>
+              </div>
+
+              <div className="space-y-3.5">
+                <Field id="instant-name" label="Full name" icon={User} invalid={badName}>
+                  <input
+                    id="instant-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Enter your name"
+                    autoComplete="name"
+                    maxLength={100}
+                    className={`w-full min-w-0 bg-transparent font-medium text-slate-800 outline-none placeholder:font-normal placeholder:text-slate-400 ${INPUT_TEXT}`}
+                  />
+                </Field>
+                <Field id="instant-phone" label="Mobile number" icon={Phone} invalid={badPhone}>
+                  <input
+                    id="instant-phone"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="10 digit mobile number"
+                    inputMode="numeric"
+                    autoComplete="tel"
+                    maxLength={15}
+                    className={`w-full min-w-0 bg-transparent font-medium text-slate-800 outline-none placeholder:font-normal placeholder:text-slate-400 ${INPUT_TEXT}`}
+                  />
+                </Field>
+                <Field id="instant-email" label="Email (optional)" icon={Mail} invalid={badEmail}>
+                  <input
+                    id="instant-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="For payment receipt"
+                    autoComplete="email"
+                    className={`w-full min-w-0 bg-transparent font-medium text-slate-800 outline-none placeholder:font-normal placeholder:text-slate-400 ${INPUT_TEXT}`}
+                  />
+                </Field>
+              </div>
+
+              {/* compact summary on mobile (desktop has the side pane) */}
+              <div className="rounded-xl bg-slate-50 p-3.5 ring-1 ring-slate-200 sm:hidden">
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Trip summary</p>
+                {[
+                  ["Service", SERVICES.find((s) => s.key === service)?.label],
+                  ["From", routeFrom],
+                  [service === "Tour" ? "Package" : "To", routeTo],
+                  ["When", whenLabel],
+                  ["Ride", rideLabel],
+                ].map(([k, v]) => (
+                  <div key={k as string} className="flex justify-between gap-3 py-1 text-xs">
+                    <span className="text-slate-500">{k}</span>
+                    <span className="text-right font-semibold text-slate-800">{v || "—"}</span>
+                  </div>
+                ))}
+              </div>
+
+              <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                <ShieldCheck size={13} className="shrink-0" />
+                Secure booking. Tolls, parking &amp; waiting charges (if any) are extra.
+              </p>
+            </div>
+          )}
         </div>
 
-        <div className="grid gap-3.5 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="instant-date"
-              className="mb-1.5 flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500"
-            >
-              Travel Date *
-            </label>
-            <div className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-white px-3 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 focus-within:border-primary sm:py-2.5">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-primary/12 to-primary/5 text-primary">
-                <CalendarIcon size={13} />
-              </span>
-              <input
-                id="instant-date"
-                type="date"
-                min={todayIso}
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className={`w-full bg-transparent font-medium text-slate-800 outline-none ${INPUT_TEXT}`}
-              />
-            </div>
-          </div>
+        {/* Footer actions */}
+        <div className="shrink-0 border-t border-slate-100 bg-white px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-8">
+          {error && (
+            <p className="mb-2.5 flex items-start gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
+              <AlertCircle size={14} className="mt-0.5 shrink-0" /> {error}
+            </p>
+          )}
 
-          <div>
-            <label
-              htmlFor="instant-time"
-              className="mb-1.5 flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500"
-            >
-              Travel Time *
-            </label>
-            <div className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-white px-3 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 focus-within:border-primary sm:py-2.5">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-primary/12 to-primary/5 text-primary">
-                <Clock size={13} />
-              </span>
-              <input
-                id="instant-time"
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                className={`w-full bg-transparent font-medium text-slate-800 outline-none ${INPUT_TEXT}`}
-              />
+          {step < 2 ? (
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={step === 0}
+                onClick={() => setStep((s) => Math.max(0, s - 1))}
+                className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-50 disabled:invisible"
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                onClick={goNext}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary py-3.5 text-sm font-extrabold text-white shadow-lg shadow-primary/25 transition-all hover:bg-primary-hover active:scale-[0.99]"
+              >
+                Continue <ArrowRight size={16} />
+              </button>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="rounded-xl border border-slate-200 px-5 py-3.5 text-sm font-bold text-slate-600 hover:bg-slate-50"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={handlePayNow}
+                  className="bk-shimmer relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl bg-primary py-3.5 text-[15px] font-extrabold text-white shadow-lg shadow-primary/30 transition-all hover:bg-primary-hover active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {busy === "pay" ? (
+                    <>
+                      {spinner} Redirecting...
+                    </>
+                  ) : (
+                    <>
+                      <CreditCard size={18} /> Pay Now{payable && fare !== null ? ` ${formatINR(fare)}` : ""}
+                    </>
+                  )}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={handleEnquiry}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/5 py-3 text-sm font-bold text-primary transition-colors hover:bg-primary/10 disabled:opacity-60"
+                >
+                  {busy === "enquiry" ? (
+                    <>
+                      {spinner} Sending...
+                    </>
+                  ) : (
+                    <>
+                      <Send size={15} /> Book Now
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={handleWhatsApp}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-[#25D366] py-3 text-sm font-bold text-white transition-transform active:scale-[0.98] disabled:opacity-60"
+                >
+                  <MessageCircle size={16} /> WhatsApp
+                </button>
+              </div>
+            </div>
+          )}
         </div>
-
-        <div className="grid gap-3.5 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="instant-name"
-              className="mb-1.5 flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500"
-            >
-              Full Name *
-            </label>
-            <div className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-white px-3 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 focus-within:border-primary sm:py-2.5">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-primary/12 to-primary/5 text-primary">
-                <User size={13} />
-              </span>
-              <input
-                id="instant-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Enter your name"
-                autoComplete="name"
-                className={`w-full bg-transparent font-medium text-slate-800 outline-none placeholder:font-normal placeholder:text-slate-400 ${INPUT_TEXT}`}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="instant-phone"
-              className="mb-1.5 flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500"
-            >
-              Phone Number *
-            </label>
-            <div className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-white px-3 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 focus-within:border-primary sm:py-2.5">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-primary/12 to-primary/5 text-primary">
-                <Phone size={13} />
-              </span>
-              <input
-                id="instant-phone"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="10 digit mobile number"
-                inputMode="numeric"
-                autoComplete="tel"
-                className={`w-full bg-transparent font-medium text-slate-800 outline-none placeholder:font-normal placeholder:text-slate-400 ${INPUT_TEXT}`}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 rounded-xl bg-linear-to-br from-primary/[0.07] to-primary/2 px-3.5 py-2.5 text-xs text-slate-600 ring-1 ring-inset ring-primary/10">
-          <ShieldCheck size={14} className="shrink-0 text-primary" />
-          Your details are safe. We'll confirm your ride directly on WhatsApp.
-        </div>
-      </div>
-
-
-      <div className="sticky bottom-0 -mx-4 -mb-4 mt-4 border-t border-slate-100 bg-white/95 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-sm sm:-mx-6 sm:-mb-6 sm:px-6">
-        <button
-          type="button"
-          disabled={!canSubmit}
-          onClick={handleSubmit}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-linear-to-b from-primary to-primary/90 px-4 py-3.5 text-sm font-bold tracking-tight text-white shadow-[0_4px_14px_-2px] shadow-primary/35 transition-all duration-150 hover:brightness-[1.07] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none sm:py-3"
-        >
-          <MessageCircle size={16} />
-          Send Booking Request
-        </button>
-
-        <a
-          href={`tel:+${SUPPORT_PHONE}`}
-          className="mt-3 flex items-center justify-center gap-1.5 py-1 text-xs font-semibold text-primary active:opacity-70"
-        >
-          <Phone size={12} /> Or call us at {SUPPORT_PHONE_DISPLAY}
-        </a>
       </div>
     </div>
   );

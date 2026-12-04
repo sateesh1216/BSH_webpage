@@ -19,7 +19,9 @@ import {
   Car,
   Users,
   Briefcase,
+  CreditCard,
 } from "lucide-react";
+import { carIdFromName, localPackageFromLabel } from "../lib/bookingPay";
 import { services } from "../data/servicesData";
 import { useBooking } from "../components/booking/BookingContext";
 import SectionHeading from "../components/ui/SectionHeading";
@@ -626,6 +628,23 @@ export default function ServiceDetails() {
     openBooking({ resetTrip: !tab });
   };
 
+  // Pay Now is offered where the server prices a fixed fare (Local / Tour types).
+  const payTab = slug ? serviceToTab[slug as keyof typeof serviceToTab] : undefined;
+  const showPayNow = payTab === "Local" || payTab === "Tour";
+
+  const handlePayNow = (carName?: string) => {
+    if (!payTab) return;
+    setTripType(payTab);
+    openBooking({
+      resetTrip: false,
+      intent: "pay",
+      service: payTab,
+      carId: carIdFromName(carName),
+      vehicleName: carName,
+      localPackageId: payTab === "Local" ? localPackageFromLabel(activeTab) : undefined,
+    });
+  };
+
   const getWhatsAppLink = (carName: string) => {
     const tripLabel = hasTabs ? activeTab : "";
     const message = `Hi BSH Taxi Services, I'd like to book a ${carName}${
@@ -696,6 +715,16 @@ export default function ServiceDetails() {
                   Book Now
                   <ArrowRight size={18} />
                 </button>
+
+                {showPayNow && (
+                  <button
+                    onClick={() => handlePayNow()}
+                    className="inline-flex items-center gap-2 rounded-xl border-2 border-primary bg-white px-8 py-4 font-bold text-primary transition-all duration-300 hover:-translate-y-1 hover:bg-primary hover:text-white"
+                  >
+                    <CreditCard size={18} />
+                    Pay Now
+                  </button>
+                )}
 
                 <a
                   href="tel:+918886803322"
@@ -833,6 +862,16 @@ export default function ServiceDetails() {
                       <ArrowRight size={15} />
                     </button>
 
+                    {showPayNow && (
+                      <button
+                        onClick={() => handlePayNow(car.name)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary py-3 text-sm font-bold text-white transition hover:bg-blue-700"
+                      >
+                        <CreditCard size={15} />
+                        Pay Now
+                      </button>
+                    )}
+
                     <a
                       href={getWhatsAppLink(car.name)}
                       target="_blank"
@@ -876,6 +915,16 @@ export default function ServiceDetails() {
               Book Now
               <ArrowRight size={18} />
             </button>
+
+            {showPayNow && (
+              <button
+                onClick={() => handlePayNow()}
+                className="inline-flex items-center gap-2 rounded-xl border-2 border-primary bg-white px-8 py-4 font-bold text-primary transition-all duration-300 hover:-translate-y-1 hover:bg-primary hover:text-white"
+              >
+                <CreditCard size={18} />
+                Pay Now
+              </button>
+            )}
 
             <a
               href="tel:+918886803322"

@@ -1,5 +1,6 @@
 import { useBooking } from "../booking/BookingContext";
-import { Users, Snowflake, Briefcase, ArrowRight } from "lucide-react";
+import { Users, Snowflake, Briefcase, ArrowRight, CreditCard } from "lucide-react";
+import { carIdFromName } from "../../lib/bookingPay";
 import SectionHeading from "../ui/SectionHeading";
 import { vehicles } from "../../data/fleetData";
 
@@ -82,6 +83,23 @@ export default function FleetGrid() {
                       size={16}
                       className="transition-transform duration-300 group-hover:translate-x-0.5"
                     />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openBooking({
+                        vehicleName: name,
+                        resetTrip: true,
+                        intent: "pay",
+                        service: "Local",
+                        carId: carIdFromName(name),
+                      })
+                    }
+                    className="ml-2 mt-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-primary/25"
+                  >
+                    <CreditCard size={16} />
+                    Pay Now
                   </button>
                 </div>
               </div>
