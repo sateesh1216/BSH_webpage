@@ -1,0 +1,128 @@
+{
+  "airport_oneway": {
+    "sedan": 2500,
+    "suv": 3000,
+    "innova_crysta": 3500,
+    "tempo_traveller": 8000
+  },
+  "out_round:vizag-to-araku-taxi": {
+    "sedan": 5000,
+    "suv": 6500,
+    "innova_crysta": 8000,
+    "tempo_traveller": 12000
+  },
+  "out_round:vizag-to-vizianagaram-taxi": {
+    "sedan": 3000,
+    "suv": 3500,
+    "innova_crysta": 4000,
+    "tempo_traveller": 8000
+  },
+  "out_round:vizag-to-srikakulam-taxi": {
+    "sedan": 3500,
+    "suv": 4500,
+    "innova_crysta": 7000,
+    "tempo_traveller": 12000
+  },
+  "out_round:vizag-to-annavaram-taxi": {
+    "sedan": 5000,
+    "suv": 6500,
+    "innova_crysta": 8000,
+    "tempo_traveller": 12000
+  },
+  "out_round:vizag-to-arasavalli-taxi": {
+    "sedan": 5000,
+    "suv": 6500,
+    "innova_crysta": 8000,
+    "tempo_traveller": 12000
+  },
+  "out_round:vizag-to-bobbili-taxi": {
+    "sedan": 3800,
+    "suv": 4700,
+    "innova_crysta": 5600,
+    "tempo_traveller": 8200
+  },
+  "out_round:vizag-to-lambasingi-taxi": {
+    "sedan": 5000,
+    "suv": 6500,
+    "innova_crysta": 8000,
+    "tempo_traveller": 12000
+  },
+  "out_round:vizag-to-srimukhalingam-taxi": {
+    "sedan": 5000,
+    "suv": 6500,
+    "innova_crysta": 8000,
+    "tempo_traveller": 12000
+  },
+  "home:lambasingi": {
+    "sedan": 5500,
+    "suv": 7400,
+    "innova_crysta": 8500,
+    "tempo_traveller": 13000
+  },
+  "home:vanjangi": {
+    "sedan": 5500,
+    "suv": 7400,
+    "innova_crysta": 8500,
+    "tempo_traveller": 13000
+  },
+  "home:simhachalam": {
+    "sedan": 1500,
+    "suv": 2000,
+    "innova_crysta": 2500,
+    "tempo_traveller": 5000
+  },
+  "dest:araku-valley": {
+    "sedan": 5000,
+    "suv": 6500,
+    "innova_crysta": 8000,
+    "tempo_traveller": 11000
+  },
+  "dest:lambasingi": {
+    "sedan": 5500,
+    "suv": 7000,
+    "innova_crysta": 8000,
+    "tempo_traveller": 11500
+  },
+  "dest:vizag-local": {
+    "sedan": 3000,
+    "suv": 3500,
+    "innova_crysta": 4000,
+    "tempo_traveller": 7500
+  },
+  "dest:simhachalam-temple": {
+    "sedan": 1800,
+    "suv": 2400,
+    "innova_crysta": 3000,
+    "tempo_traveller": 4500
+  },
+  "dest:tirupati": {
+    "sedan": 23000,
+    "suv": 28000,
+    "innova_crysta": 32000,
+    "tempo_traveller": 48000
+  },
+  "dest:annavaram-temple": {
+    "sedan": 5000,
+    "suv": 6500,
+    "innova_crysta": 8000,
+    "tempo_traveller": 11000
+  },
+  "dest:arasavalli-temple": {
+    "sedan": 4000,
+    "suv": 6500,
+    "innova_crysta": 8000,
+    "tempo_traveller": 11000
+  },
+  "dest:vanjangi-hills": {
+    "sedan": 5500,
+    "suv": 7000,
+    "innova_crysta": 8000,
+    "tempo_traveller": 11500
+  },
+  "dest:vizag-airport": {
+    "sedan": 2500,
+    "suv": 3200,
+    "innova_crysta": 3800,
+    "tempo_traveller": 6500
+  }
+}

@@ -31,11 +31,19 @@ type OpenBookingOptions = {
   tourId?: string;
   /** Car id used by the payment API: sedan | suv | innova_crysta | tempo_traveller. */
   carId?: string;
+  /** Home-page destination fare key (lambasingi | vanjangi | simhachalam). */
+  fareKey?: string;
+  /** Pre-select Round Trip for outstation fixed fares. */
+  roundTrip?: boolean;
+  /** Airport: the non-airport end (pickup or drop) when already known. */
+  airportOther?: string;
+  /** Destination page slug (data/DestinationsData) - enables that page's Pay Now fare. */
+  destSlug?: string;
 };
 
 export type BookingPreset = Pick<
   OpenBookingOptions,
-  "intent" | "service" | "localPackageId" | "tourId" | "carId"
+  "intent" | "service" | "localPackageId" | "tourId" | "carId" | "fareKey" | "roundTrip" | "airportOther" | "destSlug"
 >;
 
 type BookingContextValue = {
@@ -129,6 +137,10 @@ export function BookingProvider({ children }: { children: ReactNode }) {
       localPackageId: options?.localPackageId,
       tourId: options?.tourId,
       carId: options?.carId,
+      fareKey: options?.fareKey,
+      roundTrip: options?.roundTrip,
+      airportOther: options?.airportOther,
+      destSlug: options?.destSlug,
     });
 
     if (options?.vehicleName) {

@@ -7,16 +7,18 @@ const Airport = "/assets/Home Page/vizag-airport-taxi-services-bshtaxiservices.w
 const RKbeach = "/assets/Home Page/Rkbeach-taxi-service-Packages-bshtaxiservices.webp";
 const Vanjangi = "/assets/Home Page/vanajangi-taxi-services-bshtaxiservices.webp";
 import { useBooking } from "../booking/BookingContext";
+import { carIdFromName, getPayQuote, type TourId } from "../../lib/bookingPay";
+import { CreditCard } from "lucide-react";
 /**
  * BSH Taxi Services — "Explore Destinations" + "Estimate Your Fare"
  * -------------------------------------------------------------
  * PRICING MODEL CHANGE:
  *  - Fares are now STATIC, not calculated. Each destination defines a
- *    fixed price per vehicle (see `prices` on each Destination below),
+ *    fixed price per vehicle (see `pay` on each Destination below),
  *    instead of deriving fare from distance × per-km rate.
  *  - "Distance" is still shown as informational context, but no longer
  *    feeds into the fare calculation.
- *  - To add/change a fare: edit the `prices` object for that destination.
+ *  - To add/change a fare: edit TOUR_FARES (BookingWizard) or data/payFares.ts.
  *    Every vehicle name used in `vehicles` should have an entry there;
  *    if one is missing, the UI shows "--" for that combination.
  *
@@ -42,8 +44,17 @@ type Destination = {
   title: string;
   // distanceKm: number;
   image: string;
-  /** Static fare per vehicle name, e.g. { "Swift Dzire": 2200, ... } */
-  prices: Record<string, number>;
+  /**
+   * How this card is booked / paid. Fares come from ONE place so the price
+   * shown here is exactly what Pay Now charges:
+   *  - tour    -> TOUR_FARES (BookingWizard)       e.g. Araku, Vizag Local
+   *  - fixed   -> HOME_DESTINATION_FARES (data/payFares.ts)
+   *  - airport -> AIRPORT_ONEWAY_FARES (data/payFares.ts)
+   */
+  pay:
+    | { service: "Tour"; tourId: TourId }
+    | { service: "Outstation"; fareKey: string }
+    | { service: "Airport" };
 };
 
 type Vehicle = {
@@ -59,6 +70,11 @@ const vehicles: Vehicle[] = [
   { name: "Ertiga", seats: 6 },
   { name: "Innova Crysta", seats: 7 },
   { name: "Tempo Traveller", seats: 17 },
+  // Book Now only (no fixed fare on the payment server) - fare is confirmed on call.
+  { name: "Toyota Innova", seats: 7 },
+  { name: "Fortuner", seats: 7 },
+  { name: "12 Seater", seats: 12 },
+  { name: "Urbania", seats: 16 },
 ];
 
 const destinations: Destination[] = [
@@ -66,68 +82,38 @@ const destinations: Destination[] = [
     title: "Araku Valley",
     
     image: arakuImg,
-    prices: {
-      "Dzire": 5000,
-      "Ertiga": 7000,
-      "Innova Crysta": 8000,
-      "Tempo Traveller": 12000,
-    },
+        pay: { service: "Tour", tourId: "araku_1d" },
   },
   {
     title: "Lambasingi",
     // distanceKm: 100,
     image: lambasingiImg,
-    prices: {
-      "Dzire": 5500,
-      "Ertiga": 7400,
-      "Innova Crysta": 8500,
-      "Tempo Traveller": 13000,
-    },
+        pay: { service: "Outstation", fareKey: "lambasingi" },
   },
   {
     title: "Vanjangi Hills",
     // distanceKm: 90,
     image:
       Vanjangi,
-    prices: {
-       "Dzire": 5500,
-      "Ertiga": 7400,
-      "Innova Crysta": 8500,
-      "Tempo Traveller": 13000,
-    },
+        pay: { service: "Outstation", fareKey: "vanjangi" },
   },
   {
     title: "Vizag Local Package",
     // distanceKm: 15,
     image: RKbeach,
-    prices: {
-       "Dzire": 3000,
-      "Ertiga": 3500,
-      "Innova Crysta": 4000,
-      "Tempo Traveller": 7000,
-    },
+        pay: { service: "Tour", tourId: "vizag_local_tour_package" },
   },
   {
     title: "Simhachalam Temple",
     // distanceKm: 16,
     image: simhachalamImg,
-    prices: {
-      "Dzire": 1500,
-      "Ertiga": 2000,
-      "Innova Crysta": 2500,
-      "Tempo Traveller": 5000,
-    },
+        pay: { service: "Outstation", fareKey: "simhachalam" },
   },
   {
     title: "Alluri sitarama raju international airport",
     // distanceKm: 12,
     image: Airport,
-    prices: {
-     "Dzire": 2500,
-      "Ertiga": 3000,
-      "Innova Crysta": 3500,
-      "Tempo Traveller": 8000,
-    },
+        pay: { service: "Airport" },
   },
 ];
 
@@ -169,11 +155,24 @@ export default function Features() {
     [vehicleName]
   );
 
-  // Static fare lookup — no distance × rate math anymore.
-  const fare = useMemo(() => {
-    if (!origin || !destination) return 0;
-    return destination.prices[vehicle.name] ?? 0;
-  }, [origin, destination, vehicle]);
+  // Fare shown == fare charged: both come from getPayQuote().
+  const carId = carIdFromName(vehicle.name);
+  const quote = useMemo(() => {
+    if (!origin || !destination) return null;
+    const p = destination.pay;
+    return getPayQuote({
+      service: p.service,
+      carId,
+      localPackageId: "pkg8_80",
+      tourId: p.service === "Tour" ? p.tourId : "araku_1d",
+      fareKey: p.service === "Outstation" ? p.fareKey : undefined,
+      drop: destination.title,
+      roundTrip: true,
+      // Airport fixed fare covers Vizag city transfers (pickup is Vizag here).
+      airportOther: ORIGIN,
+    });
+  }, [origin, destination, carId]);
+  const fare = quote?.fare ?? 0;
 
   const canBook = Boolean(origin) && Boolean(destination);
 
@@ -181,17 +180,27 @@ export default function Features() {
     setDestination(d);
   }
 
-  // Opens the shared InstantBookingCard modal (pickup, drop, vehicle,
-  // date, name, phone) with the estimator's current selections pre-filled.
-  function handleBook() {
+  // Opens the shared InstantBookingCard modal with the estimator's current
+  // selections pre-filled. intent "pay" makes Pay Now the primary action.
+  function openFor(intent: "book" | "pay") {
     if (!canBook || !destination) return;
+    const p = destination.pay;
     openBooking({
       vehicleName: vehicle.name,
+      carId,
       pickup: origin ?? ORIGIN,
       drop: destination.title,
       resetTrip: true,
+      intent,
+      service: p.service,
+      tourId: p.service === "Tour" ? p.tourId : undefined,
+      fareKey: p.service === "Outstation" ? p.fareKey : undefined,
+      roundTrip: p.service === "Outstation" ? true : undefined,
+      airportOther: p.service === "Airport" ? ORIGIN : undefined,
     });
   }
+  const handleBook = () => openFor("book");
+  const handlePay = () => openFor("pay");
 
   return (
     <section className="relative w-full overflow-hidden bg-linear-to-b from-slate-50 via-slate-50 to-white py-8 sm:py-10">
@@ -437,7 +446,7 @@ export default function Features() {
                   </p>
 
                   <h2 className="mt-2 break-words text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-                    {fare ? `₹${fare.toLocaleString("en-IN")}` : "--"}
+                    {fare ? `₹${fare.toLocaleString("en-IN")}` : carId ? "--" : "On call"}
                   </h2>
 
                   <p className="mt-1 text-xs text-blue-100">
@@ -468,6 +477,18 @@ export default function Features() {
                     </>
                   )}
                 </button>
+
+                {/* Pay Now — same fixed fare as shown above */}
+                {canBook && quote && (
+                  <button
+                    type="button"
+                    onClick={handlePay}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-blue-600 bg-white py-3 text-sm font-semibold text-blue-700 transition-all duration-300 hover:bg-blue-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  >
+                    <CreditCard size={16} />
+                    Pay Now ₹{quote.fare.toLocaleString("en-IN")}
+                  </button>
+                )}
 
                 {/* Secure Booking Card */}
                 <div className="rounded-2xl border border-blue-100 bg-linear-to-r from-slate-50 to-blue-50 p-3.5 sm:p-4">

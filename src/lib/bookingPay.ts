@@ -15,6 +15,14 @@ import {
   type TourId,
 } from "../components/booking/BookingWizard";
 import type { TabKey } from "../data/bookingConfig";
+import { destinationFare } from "../data/destinationPayFares";
+import {
+  airportFare,
+  findOutstationSlug,
+  homeDestinationFare,
+  isVizagCityPlace,
+  outstationRoundFare,
+} from "../data/payFares";
 import type { BookingPayload, PayNowPayload } from "./api";
 
 export type { CarId, LocalPackageId, TourId };
@@ -57,9 +65,79 @@ export const SERVICE_TYPE_LABEL: Record<TabKey, string> = {
   Tour: "Tour Package",
 };
 
-/** Online payment is only priced by the server for fixed-fare services. */
+/**
+ * Service types that CAN be paid online. Local / Tour are always fixed-fare.
+ * Outstation / Airport are payable only when a fixed fare exists for the trip
+ * (see getPayQuote) - otherwise the customer uses Book Now.
+ */
 export function isPayable(service: TabKey): boolean {
-  return service === "Local" || service === "Tour";
+  return service === "Local" || service === "Tour" || service === "Outstation" || service === "Airport";
+}
+
+export interface PayQuote {
+  /** Amount in rupees that will be shown AND charged. */
+  fare: number;
+  planA: string;
+  vehicle_key: string;
+}
+
+export interface PayQuoteInput {
+  service: TabKey;
+  carId?: CarId;
+  localPackageId: LocalPackageId;
+  tourId: TourId;
+  /** Outstation drop text (free text typed / pre-filled). */
+  drop?: string;
+  roundTrip?: boolean;
+  /** Airport: the non-airport end of the trip. */
+  airportOther?: string;
+  /** Home-page destination card key (lambasingi | vanjangi | simhachalam). */
+  fareKey?: string;
+  /** Destination page slug; its own fleetPrices are the fixed fare. */
+  destSlug?: string;
+}
+
+/**
+ * Single place that answers "can this trip be paid online, for how much, and
+ * which server fare key?". Returns null => show Book Now only.
+ */
+export function getPayQuote(i: PayQuoteInput): PayQuote | null {
+  if (!i.carId) return null;
+  const vehicle_key = i.carId;
+
+  // Destination page fare (price on /destinations/<slug>) wins when present.
+  const destPrice = destinationFare(i.destSlug, i.carId);
+  if (destPrice !== null && i.destSlug) {
+    return { fare: destPrice, planA: `dest:${i.destSlug}`, vehicle_key };
+  }
+
+  if (i.service === "Local") {
+    const fare = LOCAL_FARES[i.carId]?.[i.localPackageId];
+    return fare == null ? null : { fare, planA: i.localPackageId, vehicle_key };
+  }
+  if (i.service === "Tour") {
+    const fare = TOUR_FARES[i.tourId]?.[i.carId];
+    return fare == null ? null : { fare, planA: i.tourId, vehicle_key };
+  }
+  if (i.service === "Airport") {
+    if (!isVizagCityPlace(i.airportOther)) return null;
+    const fare = airportFare(i.carId);
+    return fare == null ? null : { fare, planA: "airport_oneway", vehicle_key };
+  }
+  if (i.service === "Outstation") {
+    // Home-page destination card (fixed package price)
+    const homeFare = homeDestinationFare(i.fareKey, i.carId);
+    if (homeFare !== null && i.fareKey) {
+      return { fare: homeFare, planA: `home:${i.fareKey}`, vehicle_key };
+    }
+    // Fixed round-trip routes (Araku, Srikakulam, Bobbili ...)
+    if (!i.roundTrip) return null;
+    const slug = findOutstationSlug(i.drop);
+    if (!slug) return null;
+    const fare = outstationRoundFare(slug, i.carId);
+    return fare == null ? null : { fare, planA: `out_round:${slug}`, vehicle_key };
+  }
+  return null;
 }
 
 export function getFixedFare(

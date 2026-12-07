@@ -79,7 +79,31 @@ export const CAR_TYPES = [
 ] as const;
 
 export type CarId = (typeof CAR_TYPES)[number]["id"];
-type CarType = (typeof CAR_TYPES)[number];
+
+/** What the car picker shows. Core cars have fixed fares; extras are Book Now only. */
+export type VehicleChoice = {
+  id: string;
+  name: string;
+  subtitle: string;
+  image: string;
+  seats: number;
+  ac: boolean;
+};
+
+const coreImage = (id: CarId) => CAR_TYPES.find((c) => c.id === id)!.image;
+
+/**
+ * Vehicles the payment server has NO fixed fare for. Book Now works for them;
+ * Pay Now is hidden. Images reuse the closest photo - replace with real ones.
+ */
+export const EXTRA_VEHICLES: VehicleChoice[] = [
+  { id: "innova", name: "Toyota Innova", subtitle: "Spacious MPV", image: coreImage("innova_crysta"), seats: 7, ac: true },
+  { id: "fortuner", name: "Toyota Fortuner", subtitle: "Premium luxury SUV", image: coreImage("innova_crysta"), seats: 7, ac: true },
+  { id: "twelve_seater", name: "12 Seater Tempo", subtitle: "Mid-size groups", image: coreImage("tempo_traveller"), seats: 12, ac: true },
+  { id: "urbania", name: "Force Urbania", subtitle: "Luxury group travel", image: coreImage("tempo_traveller"), seats: 16, ac: true },
+];
+
+export const ALL_VEHICLES: VehicleChoice[] = [...CAR_TYPES, ...EXTRA_VEHICLES];
 
 // ---- LOCAL package definitions (label/description only — prices live below) ----
 export const LOCAL_PACKAGES = [
@@ -534,7 +558,7 @@ function StepField({
   );
 }
 
-function CarSelect({ car, onChange }: { car: CarType; onChange: (id: CarId) => void }) {
+function CarSelect({ car, onChange }: { car: VehicleChoice; onChange: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState({ top: 0, left: 0, width: 0 });
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -610,7 +634,7 @@ function CarSelect({ car, onChange }: { car: CarType; onChange: (id: CarId) => v
               }}
               className="z-[1000] max-h-80 overflow-y-auto rounded-xl border border-white/70 bg-white/95 py-1 shadow-2xl backdrop-blur-xl"
             >
-              {CAR_TYPES.map((option) => (
+              {ALL_VEHICLES.map((option) => (
                 <li key={option.id}>
                   <button
                     type="button"
@@ -1244,7 +1268,18 @@ type TabId = (typeof TABS)[number]["id"];
 export default function BookingCard() {
   const [activeTab, setActiveTab] = useState<TabId>("local");
   const [carId, setCarId] = useState<CarId>(CAR_TYPES[0].id); // default: Sedan
-  const car = CAR_TYPES.find((c) => c.id === carId) ?? CAR_TYPES[0];
+  const [extraId, setExtraId] = useState<string | undefined>(undefined);
+  const extraCar = EXTRA_VEHICLES.find((v) => v.id === extraId);
+  const car: VehicleChoice = extraCar ?? CAR_TYPES.find((c) => c.id === carId) ?? CAR_TYPES[0];
+  // Extras (Innova, Fortuner, 12 Seater, Urbania) have no fixed fare -> Book Now only.
+  function setVehicle(id: string) {
+    if (EXTRA_VEHICLES.some((v) => v.id === id)) {
+      setExtraId(id);
+    } else {
+      setExtraId(undefined);
+      setCarId(id as CarId);
+    }
+  }
 
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -1283,8 +1318,8 @@ export default function BookingCard() {
   // ---- FIXED fares — pure lookups by [car] and [package], no math ----
   // Note: Airport fares are intentionally NOT looked up/displayed anymore —
   // Airport now behaves like Outstation (fare confirmed on call/WhatsApp).
-  const localFare = LOCAL_FARES[carId][localPackageId];
-  const tourFare = TOUR_FARES[tourId][carId];
+  const localFare: number | null = extraCar ? null : LOCAL_FARES[carId][localPackageId];
+  const tourFare: number | null = extraCar ? null : TOUR_FARES[tourId][carId];
 
   // ---- Detect admin access via ?admin=1 (see ADMIN ACCESS block above) ----
 useEffect(() => {
@@ -1433,7 +1468,7 @@ useEffect(() => {
         drop_location: localPickup.trim(), // local packages return to the pickup point
         travel_date: localDate,
         travel_time: localTime,
-        notes: `Local package: ${pkg.label}. Fare shown on website: ${formatCurrency(localFare)}. Booked from website.`,
+        notes: `Local package: ${pkg.label}. ${localFare !== null ? `Fare shown on website: ${formatCurrency(localFare)}.` : "Fare to be confirmed on call."} Booked from website.`,
       };
     }
 
@@ -1466,7 +1501,7 @@ useEffect(() => {
       service_type: "Tour Package",
       tour_package_type: tourPkg.name,
       travel_date: tourDate,
-      notes: `Tour: ${tourPkg.name} (${tourPkg.days}D/${tourPkg.nights}N). Fare shown on website: ${formatCurrency(tourFare)}. Booked from website.`,
+      notes: `Tour: ${tourPkg.name} (${tourPkg.days}D/${tourPkg.nights}N). ${tourFare !== null ? `Fare shown on website: ${formatCurrency(tourFare)}.` : "Fare to be confirmed on call."} Booked from website.`,
     };
   }
 
@@ -1707,7 +1742,7 @@ useEffect(() => {
                         <span className="block text-sm font-semibold text-slate-800">{pkg.label}</span>
                         <span className="block text-xs text-slate-500">{pkg.description}</span>
                         <span className="mt-0.5 block text-xs font-semibold text-blue-600">
-                          {formatCurrency(LOCAL_FARES[carId][pkg.id])}
+                          {extraCar ? "Fare on call" : formatCurrency(LOCAL_FARES[carId][pkg.id])}
                         </span>
                       </span>
                     </label>
@@ -1717,7 +1752,7 @@ useEffect(() => {
 
               <StepField index={3} label="Select Car" icon={Car}>
                 <div className="space-y-3">
-                  <CarSelect car={car} onChange={setCarId} />
+                  <CarSelect car={car} onChange={setVehicle} />
                   <FareSummary amount={localFare} />
                 </div>
               </StepField>
@@ -1794,7 +1829,7 @@ useEffect(() => {
 
               <StepField index={3} label="Select Car" icon={Car}>
                 <div className="space-y-3">
-                  <CarSelect car={car} onChange={setCarId} />
+                  <CarSelect car={car} onChange={setVehicle} />
                   <OnCallFare />
                 </div>
               </StepField>
@@ -1853,7 +1888,7 @@ useEffect(() => {
 
               <StepField index={3} label="Select Car" icon={Car}>
                 <div className="space-y-3">
-                  <CarSelect car={car} onChange={setCarId} />
+                  <CarSelect car={car} onChange={setVehicle} />
                   <OnCallFare />
                 </div>
               </StepField>
@@ -1891,7 +1926,7 @@ useEffect(() => {
                           {pkg.days}D/{pkg.nights}N · {pkg.description}
                         </span>
                         <span className="mt-0.5 block text-xs font-semibold text-blue-600">
-                          {formatCurrency(TOUR_FARES[pkg.id][carId])} with {car.name}
+                          {extraCar ? `Fare on call with ${car.name}` : `${formatCurrency(TOUR_FARES[pkg.id][carId])} with ${car.name}`}
                         </span>
                       </span>
                     </label>
@@ -1925,7 +1960,7 @@ useEffect(() => {
 
               <StepField index={3} label="Select Car" icon={Car}>
                 <div className="space-y-3">
-                  <CarSelect car={car} onChange={setCarId} />
+                  <CarSelect car={car} onChange={setVehicle} />
                   <FareSummary amount={tourFare} />
                 </div>
               </StepField>

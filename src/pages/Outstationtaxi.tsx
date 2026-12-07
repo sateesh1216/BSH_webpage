@@ -20,6 +20,7 @@ import {
   Users,
   Luggage,
   MessageCircle,
+  CreditCard,
 } from "lucide-react";
 import {
   outstations,
@@ -28,6 +29,7 @@ import {
 } from "../data/Outstationtaxidata";
 import { getOutstationPricing, type VehicleSlug } from "../data/Outstationprices";
 import { useBooking } from "../components/booking/BookingContext";
+import { carIdFromName, getPayQuote } from "../lib/bookingPay";
 import SEO from "../components/seo/SEO";
 
 // Independent theme map — no relation to Destination categories
@@ -307,6 +309,20 @@ export default function OutstationDetail() {
                 const VIcon = VEHICLE_ICON[vehicle.category];
                 const pricing = getOutstationPricing(outstation.slug, vehicle.slug as VehicleSlug);
                 const isFeatured = vehicle.category === "MUV";
+                // Pay Now only when the fixed round-trip fare shown is the fare charged.
+                const vehicleCarId = carIdFromName(vehicle.name);
+                const payQuote =
+                  pricing.mode === "fixed"
+                    ? getPayQuote({
+                        service: "Outstation",
+                        carId: vehicleCarId,
+                        localPackageId: "pkg8_80",
+                        tourId: "araku_1d",
+                        drop: name,
+                        roundTrip: true,
+                      })
+                    : null;
+                const payOk = payQuote !== null && pricing.mode === "fixed" && payQuote.fare === pricing.price;
 
                 return (
                   <div
@@ -393,11 +409,39 @@ export default function OutstationDetail() {
                       <div className="mt-6 flex flex-col gap-2.5">
                         <button
                           type="button"
-                          onClick={() => openBooking({ resetTrip: true, drop: name })}
+                          onClick={() =>
+                            openBooking({
+                              resetTrip: true,
+                              drop: name,
+                              service: "Outstation",
+                              vehicleName: vehicle.name,
+                              carId: vehicleCarId,
+                              roundTrip: pricing.mode === "fixed" ? true : undefined,
+                            })
+                          }
                           className={`book-btn inline-flex items-center justify-center gap-2 rounded-xl ${theme.accent} px-4 py-3 text-sm font-semibold text-white shadow-md`}
                         >
                           Book Now <ArrowRight size={14} />
                         </button>
+                        {payOk && payQuote && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openBooking({
+                                resetTrip: true,
+                                drop: name,
+                                intent: "pay",
+                                service: "Outstation",
+                                vehicleName: vehicle.name,
+                                carId: vehicleCarId,
+                                roundTrip: true,
+                              })
+                            }
+                            className="inline-flex items-center justify-center gap-2 rounded-xl border-2 border-slate-900 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-50"
+                          >
+                            <CreditCard size={14} /> Pay Now ₹{payQuote.fare.toLocaleString("en-IN")}
+                          </button>
+                        )}
                         <a
                           href={`https://wa.me/${CONTACT_PHONE.replace("+", "")}?text=${waMessage}`}
                           target="_blank"

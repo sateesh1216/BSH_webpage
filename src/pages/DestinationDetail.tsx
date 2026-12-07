@@ -21,10 +21,12 @@ import {
   Users,
   Check,
   ChevronRight,
+  CreditCard,
 } from "lucide-react";
 
 import { destinations, FLEET_TYPES, type FleetName } from "../data/DestinationsData";
 import { useBooking } from "../components/booking/BookingContext";
+import { carIdFromFleetName, destinationFare } from "../data/destinationPayFares";
 import SEO from "../components/seo/SEO";
 
 type Category =
@@ -189,11 +191,30 @@ export default function DestinationDetail() {
     ],
   };
 
+  // Same fixed fare as shown in the fleet list => Pay Now charges exactly that.
+  const bookingService =
+    destination.slug === "vizag-local" ? "Local" : destination.slug === "vizag-airport" ? "Airport" : "Outstation";
+  const selectedCarId = carIdFromFleetName(selectedFleet.name);
+  const payFare = destinationFare(destination.slug, selectedCarId);
+  const canPayOnline = payFare !== null && selectedPrice != null && payFare === selectedPrice;
+
+  const bookingPreset = {
+    resetTrip: true,
+    drop: name,
+    service: bookingService,
+    vehicleName: selectedFleet.name,
+    carId: selectedCarId,
+    destSlug: destination.slug,
+    airportOther: bookingService === "Airport" ? "Visakhapatnam" : undefined,
+  } as const;
+
   const handleBookNow = () => {
-    openBooking({
-      resetTrip: true,
-      drop: name,
-    });
+    openBooking({ ...bookingPreset, intent: "book" });
+  };
+
+  const handlePayNow = () => {
+    if (!canPayOnline) return handleBookNow();
+    openBooking({ ...bookingPreset, intent: "pay" });
   };
 
   return (
@@ -713,6 +734,17 @@ export default function DestinationDetail() {
                       <ChevronRight size={16} />
                     </button>
 
+                    {canPayOnline && payFare !== null && (
+                      <button
+                        type="button"
+                        onClick={handlePayNow}
+                        className={`mt-2 flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-slate-900 bg-white px-5 py-3 text-sm font-bold text-slate-900 transition-colors hover:bg-slate-50`}
+                      >
+                        <CreditCard size={16} />
+                        Pay Now {formatPrice(payFare)}
+                      </button>
+                    )}
+
                     <p className="mt-2 text-center text-[10px] leading-relaxed text-slate-400">
                       Final availability and fare are confirmed during booking.
                     </p>
@@ -787,6 +819,17 @@ export default function DestinationDetail() {
                   : "Price on request"}
               </p>
             </div>
+
+            {canPayOnline && (
+              <button
+                type="button"
+                onClick={handlePayNow}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border-2 border-slate-900 bg-white px-4 py-2 text-sm font-bold text-slate-900"
+              >
+                <CreditCard size={15} />
+                Pay
+              </button>
+            )}
 
             <button
               type="button"

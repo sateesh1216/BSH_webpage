@@ -21,7 +21,14 @@ import {
   Briefcase,
   CreditCard,
 } from "lucide-react";
-import { carIdFromName, localPackageFromLabel, shownFareIsPayable, localFareFor, formatINR } from "../lib/bookingPay";
+import { carIdFromName, localPackageFromLabel, shownFareIsPayable, localFareFor, formatINR, rupeesFromText } from "../lib/bookingPay";
+import { airportFare } from "../data/payFares";
+
+/** True when the airport fare displayed == the fixed airport fare Pay Now charges. */
+function shownAirportFareMatches(shown: string, carName: string): boolean {
+  const id = carIdFromName(carName);
+  return !!id && airportFare(id) === rupeesFromText(shown);
+}
 import { services } from "../data/servicesData";
 import { useBooking } from "../components/booking/BookingContext";
 import SectionHeading from "../components/ui/SectionHeading";
@@ -640,12 +647,27 @@ export default function ServiceDetails() {
       carId: carIdFromName(carName),
       vehicleName: carName,
       localPackageId: tab === "Local" ? localPackageFromLabel(activeTab) : undefined,
+      // Airport: pre-fill the city end so the fixed fare shows in the popup.
+      airportOther: tab === "Airport" ? "Visakhapatnam" : undefined,
     });
   };
 
   // Pay Now is offered where the server prices a fixed fare (Local / Tour types).
   const payTab = slug ? serviceToTab[slug as keyof typeof serviceToTab] : undefined;
   const showPayNow = slug === "local-taxi" && payTab === "Local";
+  // Airport transfers: fixed one-way fare (Vizag city) shown on this page is payable.
+  const showAirportPay = slug === "airport-transfer" && payTab === "Airport";
+  const handleAirportPay = (carName?: string) => {
+    setTripType("Airport");
+    openBooking({
+      resetTrip: false,
+      intent: "pay",
+      service: "Airport",
+      carId: carIdFromName(carName),
+      vehicleName: carName,
+      airportOther: "Visakhapatnam",
+    });
+  };
 
   const handlePayNow = (carName?: string) => {
     if (!payTab) return;
@@ -880,6 +902,16 @@ export default function ServiceDetails() {
                     {showPayNow && shownFareIsPayable(fare.rate, car.name, localPackageFromLabel(activeTab)) && (
                       <button
                         onClick={() => handlePayNow(car.name)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary py-3 text-sm font-bold text-white transition hover:bg-blue-700"
+                      >
+                        <CreditCard size={15} />
+                        Pay Now {fare.rate}
+                      </button>
+                    )}
+
+                    {showAirportPay && carIdFromName(car.name) && shownAirportFareMatches(fare.rate, car.name) && (
+                      <button
+                        onClick={() => handleAirportPay(car.name)}
                         className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary py-3 text-sm font-bold text-white transition hover:bg-blue-700"
                       >
                         <CreditCard size={15} />

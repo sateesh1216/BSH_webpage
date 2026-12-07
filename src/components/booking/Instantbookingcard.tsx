@@ -34,7 +34,8 @@ import {
   makeBookingId,
   type TabKey,
 } from "../../data/bookingConfig";
-import { submitEnquiry, startPayNow, type BookingPayload } from "../../lib/api";
+import { destinationDisplayPrice } from "../../data/destinationPayFares";
+import { submitEnquiry, startPayNow, ApiError, type BookingPayload } from "../../lib/api";
 import {
   CAR_TYPES,
   LOCAL_PACKAGES,
@@ -43,14 +44,36 @@ import {
   carIdFromName,
   cleanIndianMobile,
   formatINR,
-  getFixedFare,
-  getPayPlan,
-  isPayable,
+  getPayQuote,
   validateContact,
   type CarId,
   type LocalPackageId,
   type TourId,
 } from "../../lib/bookingPay";
+
+/**
+ * Vehicles that are Book Now only (the payment server has no fixed fare id for
+ * them). Together with CAR_TYPES this is the complete fleet. Images reuse the
+ * closest existing photo - swap in real photos when available.
+ */
+const imgOf = (id: string) => CAR_TYPES.find((c) => c.id === id)!.image;
+const EXTRA_VEHICLES = [
+  { id: "innova", name: "Toyota Innova", subtitle: "Spacious MPV", image: imgOf("innova_crysta"), seats: 7, fleetName: "Innova" },
+  { id: "fortuner", name: "Toyota Fortuner", subtitle: "Premium luxury SUV", image: imgOf("innova_crysta"), seats: 7, fleetName: "Fortuner" },
+  { id: "twelve_seater", name: "12 Seater Tempo", subtitle: "Mid-size groups", image: imgOf("tempo_traveller"), seats: 12, fleetName: "12 Seater" },
+  { id: "urbania", name: "Force Urbania", subtitle: "Luxury group travel", image: imgOf("tempo_traveller"), seats: 16, fleetName: "Urbania" },
+] as const;
+type ExtraId = (typeof EXTRA_VEHICLES)[number]["id"];
+
+function extraIdFromName(name?: string | null): ExtraId | undefined {
+  const n = (name ?? "").toLowerCase();
+  if (!n) return undefined;
+  if (n.includes("fortuner")) return "fortuner";
+  if (n.includes("urbania")) return "urbania";
+  if (n.includes("12")) return "twelve_seater";
+  if (n.includes("innova") && !n.includes("crysta")) return "innova";
+  return undefined;
+}
 
 interface InstantBookingCardProps {
   /** Pre-filled when opened from a specific fleet card's "Book Now". */
@@ -151,9 +174,9 @@ export default function InstantBookingCard({
   const todayIso = new Date().toISOString().split("T")[0];
   const [pickup, setPickup] = useState(initialPickup?.trim() ? initialPickup : "Visakhapatnam");
   const [drop, setDrop] = useState(initialDrop ?? "");
-  const [roundTrip, setRoundTrip] = useState(false);
+  const [roundTrip, setRoundTrip] = useState(() => Boolean(preset.roundTrip));
   const [airportDirection, setAirportDirection] = useState<"fromAirport" | "toAirport">("fromAirport");
-  const [airportOther, setAirportOther] = useState("");
+  const [airportOther, setAirportOther] = useState(() => preset.airportOther ?? "");
   const [date, setDate] = useState(todayIso);
   const [time, setTime] = useState("");
 
@@ -167,11 +190,39 @@ export default function InstantBookingCard({
   const [step, setStep] = useState(0);
   const [sentRef, setSentRef] = useState<string | null>(null);
 
-  const car = CAR_TYPES.find((c) => c.id === carId) ?? null;
+  const [otherId, setOtherId] = useState<ExtraId | undefined>(() =>
+    (preset.carId as CarId | undefined) ? undefined : extraIdFromName(vehicleName)
+  );
+  const extra = EXTRA_VEHICLES.find((v) => v.id === otherId) ?? null;
+  const car = CAR_TYPES.find((c) => c.id === carId) ?? extra ?? null;
+  const hasVehicle = Boolean(carId || otherId);
   const tourPkg = TOUR_PACKAGES.find((t) => t.id === tourId) ?? TOUR_PACKAGES[0];
   const localPkg = LOCAL_PACKAGES.find((p) => p.id === localPackageId) ?? LOCAL_PACKAGES[0];
-  const payable = isPayable(service);
-  const fare = carId ? getFixedFare(service, carId, localPackageId, tourId) : null;
+  // Home-page destination fare only applies while the customer keeps that
+  // service + destination; changing either falls back to normal rules.
+  const fareKey =
+    preset.fareKey && service === "Outstation" && drop.trim() === (initialDrop ?? "").trim()
+      ? preset.fareKey
+      : undefined;
+  // Destination-page fare: valid only while the customer keeps the page's service + destination.
+  const destSlug =
+    preset.destSlug &&
+    service === preset.service &&
+    (service !== "Outstation" || drop.trim() === (initialDrop ?? "").trim())
+      ? preset.destSlug
+      : undefined;
+  const quoteInput = { service, localPackageId, tourId, drop, roundTrip, airportOther, fareKey, destSlug };
+  const quote = getPayQuote({ ...quoteInput, carId });
+  const payable = quote !== null;
+  const fare = quote ? quote.fare : null;
+  // Book-Now-only vehicles can still show the destination page's printed price.
+  const extraPrice = (v: (typeof EXTRA_VEHICLES)[number]) =>
+    destSlug ? destinationDisplayPrice(destSlug, v.fleetName) : null;
+  const shownFare: number | null = fare ?? (extra ? extraPrice(extra) : null);
+  // Fares shown on the vehicle list (per car) use the same resolver.
+  const fareForCar = (id: CarId) => getPayQuote({ ...quoteInput, carId: id })?.fare ?? null;
+  // Local / Tour are always fixed-fare; Outstation / Airport only when a fixed fare exists.
+  const hasFixedFares = service === "Local" || service === "Tour" || CAR_TYPES.some((c) => fareForCar(c.id) !== null);
 
   const airportPickup = airportDirection === "fromAirport" ? AIRPORT : airportOther;
   const airportDrop = airportDirection === "fromAirport" ? airportOther : AIRPORT;
@@ -198,7 +249,7 @@ export default function InstantBookingCard({
   }
 
   function validateTrip(): string | null {
-    return validateTripFields() ?? (!carId ? "Please choose a vehicle." : null);
+    return validateTripFields() ?? (!hasVehicle ? "Please choose a vehicle." : null);
   }
 
   function validateAll(): string | null {
@@ -238,7 +289,7 @@ export default function InstantBookingCard({
         service_type: SERVICE_TYPE_LABEL.Outstation,
         pickup_location: pickup.trim(),
         drop_location: drop.trim(),
-        notes: `${roundTrip ? "Round Trip" : "One Way"}. Fare to be confirmed on call. Booked from website.`,
+        notes: `${roundTrip ? "Round Trip" : "One Way"}. ${shownFare !== null ? `Fare shown on website: ${formatINR(shownFare)}.` : "Fare to be confirmed on call."} Booked from website.`,
       };
     }
     if (service === "Airport") {
@@ -247,7 +298,7 @@ export default function InstantBookingCard({
         service_type: SERVICE_TYPE_LABEL.Airport,
         pickup_location: airportPickup.trim(),
         drop_location: airportDrop.trim(),
-        notes: `${airportDirection === "fromAirport" ? "Airport to City" : "City to Airport"}. Fare to be confirmed on call. Booked from website.`,
+        notes: `${airportDirection === "fromAirport" ? "Airport to City" : "City to Airport"}. ${shownFare !== null ? `Fare shown on website: ${formatINR(shownFare)}.` : "Fare to be confirmed on call."} Booked from website.`,
       };
     }
     return {
@@ -280,19 +331,26 @@ export default function InstantBookingCard({
     if (busy) return;
     const problem = validateAll();
     if (problem) return setError(problem);
-    const plan = carId ? getPayPlan(service, carId, localPackageId, tourId) : null;
-    if (!plan || fare === null) {
-      return setError("Pay Now is available only for fixed-fare trips. Please use Book Now.");
+    if (!quote) {
+      return setError(
+        service === "Outstation"
+          ? "Pay Now is available for Round Trip on fixed-fare routes. For this trip please use Book Now and we will confirm the fare."
+          : service === "Airport"
+            ? "Pay Now is available for airport transfers within Vizag city. For this trip please use Book Now."
+            : "Pay Now is available only for fixed-fare trips. Please use Book Now."
+      );
     }
+    const plan = { planA: quote.planA, vehicle_key: quote.vehicle_key };
+    const payFare = quote.fare;
     setError(null);
     setBusy("pay");
     try {
       const res = await startPayNow({ ...buildPayload(), ...plan });
       // Safety: never send the customer to the gateway for an amount other than the one shown.
       const charged = Number(res.payment?.amount ?? res.quote?.amount);
-      if (Number.isFinite(charged) && charged !== fare && charged !== fare * 100) {
+      if (Number.isFinite(charged) && charged !== payFare && charged !== payFare * 100) {
         throw new Error(
-          `The payable amount (₹${Math.round(charged).toLocaleString("en-IN")}) does not match the fare shown (${formatINR(fare)}). Payment was not started - please use Book Now and we will confirm.`
+          `The payable amount (₹${Math.round(charged).toLocaleString("en-IN")}) does not match the fare shown (${formatINR(payFare)}). Payment was not started - please use Book Now and we will confirm.`
         );
       }
       if (!/^https?:\/\//i.test(res.redirectUrl || "")) {
@@ -302,7 +360,11 @@ export default function InstantBookingCard({
       // keep "Redirecting..." state - the browser is leaving this page
     } catch (e) {
       setBusy(null);
-      setError(e instanceof Error ? e.message : "Unable to start the payment.");
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) {
+        setError(`${e.message} If this keeps happening, please tap Book Now and we will confirm your fare on call.`);
+      } else {
+        setError(e instanceof Error ? e.message : "Unable to start the payment.");
+      }
     }
   }
 
@@ -325,7 +387,7 @@ export default function InstantBookingCard({
       `*Date:* ${date}`,
       time ? `*Time:* ${formatTime12h(time)}` : null,
       car ? `*Preferred Vehicle:* ${car.name}` : null,
-      fare !== null ? `*Fare:* ${formatINR(fare)}` : null,
+      shownFare !== null ? `*Fare:* ${formatINR(shownFare)}` : null,
       "Please confirm my booking.",
     ].filter(Boolean);
     window.open(
@@ -387,7 +449,7 @@ export default function InstantBookingCard({
         return setError(p);
       }
     }
-    if (step === 1 && !carId) return setError("Please choose a vehicle.");
+    if (step === 1 && !hasVehicle) return setError("Please choose a vehicle.");
     setError(null);
     setStep((s) => Math.min(2, s + 1));
   }
@@ -411,7 +473,7 @@ export default function InstantBookingCard({
           </div>
           <div className="text-right">
             <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">Fare</p>
-            <p className="text-base font-extrabold">{payable ? formatINR(fare) : "On call"}</p>
+            <p className="text-base font-extrabold">{shownFare !== null ? formatINR(shownFare) : hasFixedFares && !hasVehicle ? "Choose a ride" : "On call"}</p>
           </div>
         </div>
 
@@ -446,12 +508,12 @@ export default function InstantBookingCard({
         <div className="relative hidden p-6 pt-0 sm:block">
           <div className="rounded-2xl bg-white/10 p-4 ring-1 ring-white/10">
             <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">
-              {payable ? "Total fare" : "Fare"}
+              {shownFare !== null ? "Total fare" : "Fare"}
             </p>
-            {payable ? (
-              <p className="text-3xl font-extrabold tracking-tight">
-                {fare !== null ? formatINR(fare) : <span className="text-base font-medium text-white/50">Choose a ride</span>}
-              </p>
+            {shownFare !== null ? (
+              <p className="text-3xl font-extrabold tracking-tight">{formatINR(shownFare)}</p>
+            ) : hasFixedFares && !hasVehicle ? (
+              <p className="text-base font-medium text-white/50">Choose a ride</p>
             ) : (
               <p className="text-lg font-bold text-amber-300">Confirmed on call</p>
             )}
@@ -720,18 +782,31 @@ export default function InstantBookingCard({
             <div>
               <h3 className="text-lg font-extrabold tracking-tight text-slate-900">Choose your vehicle</h3>
               <p className="mt-0.5 text-xs text-slate-500">
-                {payable ? "Fixed fares for your selected package." : "Fare for this trip is confirmed on call."}
+                {hasFixedFares
+                  ? "Fixed fares for your selected trip."
+                  : service === "Outstation"
+                    ? "Fare for this trip is confirmed on call. Tip: Round Trip on fixed routes (Araku, Srikakulam...) can be paid online."
+                    : "Fare for this trip is confirmed on call."}
               </p>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {CAR_TYPES.map((v) => {
-                  const active = carId === v.id;
-                  const price = payable ? getFixedFare(service, v.id, localPackageId, tourId) : null;
+                {[...CAR_TYPES, ...EXTRA_VEHICLES].map((v) => {
+                  const isCore = CAR_TYPES.some((c) => c.id === v.id);
+                  const active = isCore ? carId === v.id : otherId === v.id;
+                  const price = isCore
+                    ? fareForCar(v.id as CarId)
+                    : extraPrice(v as (typeof EXTRA_VEHICLES)[number]);
                   return (
                     <button
                       key={v.id}
                       type="button"
                       onClick={() => {
-                        setCarId(v.id);
+                        if (isCore) {
+                          setCarId(v.id as CarId);
+                          setOtherId(undefined);
+                        } else {
+                          setCarId(undefined);
+                          setOtherId(v.id as ExtraId);
+                        }
                         setError(null);
                       }}
                       className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-white text-left transition-all duration-150 active:scale-[0.99] ${
