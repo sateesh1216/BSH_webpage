@@ -281,15 +281,20 @@ export default function InstantBookingCard({
     const problem = validateAll();
     if (problem) return setError(problem);
     const plan = carId ? getPayPlan(service, carId, localPackageId, tourId) : null;
-    if (!plan) {
-      return setError(
-        "Online payment works for Local and Tour packages (fixed fare). Switch to Local/Tour above, or tap Book Now and we will confirm the Outstation/Airport fare."
-      );
+    if (!plan || fare === null) {
+      return setError("Pay Now is available only for fixed-fare trips. Please use Book Now.");
     }
     setError(null);
     setBusy("pay");
     try {
       const res = await startPayNow({ ...buildPayload(), ...plan });
+      // Safety: never send the customer to the gateway for an amount other than the one shown.
+      const charged = Number(res.payment?.amount ?? res.quote?.amount);
+      if (Number.isFinite(charged) && charged !== fare && charged !== fare * 100) {
+        throw new Error(
+          `The payable amount (₹${Math.round(charged).toLocaleString("en-IN")}) does not match the fare shown (${formatINR(fare)}). Payment was not started - please use Book Now and we will confirm.`
+        );
+      }
       if (!/^https?:\/\//i.test(res.redirectUrl || "")) {
         throw new Error("Could not open the payment page. Please try again.");
       }
@@ -872,40 +877,61 @@ export default function InstantBookingCard({
                 >
                   Back
                 </button>
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={handlePayNow}
-                  className="bk-shimmer relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl bg-primary py-3.5 text-[15px] font-extrabold text-white shadow-lg shadow-primary/30 transition-all hover:bg-primary-hover active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {busy === "pay" ? (
-                    <>
-                      {spinner} Redirecting...
-                    </>
-                  ) : (
-                    <>
-                      <CreditCard size={18} /> Pay Now{payable && fare !== null ? ` ${formatINR(fare)}` : ""}
-                    </>
-                  )}
-                </button>
+                {payable ? (
+                  <button
+                    type="button"
+                    disabled={busy !== null || fare === null}
+                    onClick={handlePayNow}
+                    className="bk-shimmer relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl bg-primary py-3.5 text-[15px] font-extrabold text-white shadow-lg shadow-primary/30 transition-all hover:bg-primary-hover active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {busy === "pay" ? (
+                      <>
+                        {spinner} Redirecting...
+                      </>
+                    ) : (
+                      <>
+                        <CreditCard size={18} /> Pay Now {formatINR(fare)}
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={handleEnquiry}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary py-3.5 text-[15px] font-extrabold text-white shadow-lg shadow-primary/30 transition-all hover:bg-primary-hover active:scale-[0.99] disabled:opacity-60"
+                  >
+                    {busy === "enquiry" ? (
+                      <>
+                        {spinner} Sending...
+                      </>
+                    ) : (
+                      <>
+                        <Send size={16} /> Book Now
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={handleEnquiry}
-                  className="flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/5 py-3 text-sm font-bold text-primary transition-colors hover:bg-primary/10 disabled:opacity-60"
-                >
-                  {busy === "enquiry" ? (
-                    <>
-                      {spinner} Sending...
-                    </>
-                  ) : (
-                    <>
-                      <Send size={15} /> Book Now
-                    </>
-                  )}
-                </button>
+              <div className={`grid gap-2 ${payable ? "grid-cols-2" : "grid-cols-1"}`}>
+                {payable && (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={handleEnquiry}
+                    className="flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/5 py-3 text-sm font-bold text-primary transition-colors hover:bg-primary/10 disabled:opacity-60"
+                  >
+                    {busy === "enquiry" ? (
+                      <>
+                        {spinner} Sending...
+                      </>
+                    ) : (
+                      <>
+                        <Send size={15} /> Book Now
+                      </>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busy !== null}

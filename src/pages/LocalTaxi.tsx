@@ -15,7 +15,7 @@ import {
   Sparkles,
   CreditCard,
 } from "lucide-react";
-import { carIdFromName } from "../lib/bookingPay";
+import { carIdFromName, shownFareIsPayable, localFareFor, formatINR } from "../lib/bookingPay";
 import { useBooking } from "../components/booking/BookingContext";
 import SEO from "../components/seo/SEO";
 
@@ -155,6 +155,15 @@ const fleet: Car2[] = [
   },
 ];
 
+// Single source of truth: the price shown on this page IS the price Pay Now
+// charges (LOCAL_FARES in BookingWizard, mirrored by the server).
+for (const car of fleet) {
+  const a = localFareFor(car.name, "pkg8_80");
+  const b = localFareFor(car.name, "pkg10_100");
+  if (a !== null) car.fares["8hr-80km"].rate = formatINR(a);
+  if (b !== null) car.fares["10hr-100km"].rate = formatINR(b);
+}
+
 const packageMeta: Record<
   PackageId,
   { label: string; short: string; blurb: string }
@@ -282,9 +291,17 @@ export default function LocalTaxi() {
 
   const meta = packageMeta[activePkg];
 
-  const handleBookNow = () => {
+  const localPkgId = activePkg === "10hr-100km" ? "pkg10_100" : "pkg8_80";
+
+  const handleBookNow = (carName?: string) => {
     setTripType("Local");
-    openBooking({ resetTrip: false });
+    openBooking({
+      resetTrip: false,
+      service: "Local",
+      localPackageId: localPkgId,
+      carId: carIdFromName(carName),
+      vehicleName: carName,
+    });
   };
 
   // Pay Now -> opens the shared modal with Local + this package (+ car) pre-selected.
@@ -407,7 +424,7 @@ export default function LocalTaxi() {
           {/* Buttons */}
           <div className="mt-14 flex flex-col gap-4 sm:flex-row">
             <button
-              onClick={handleBookNow}
+              onClick={() => handleBookNow()}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-8 py-4 text-base font-semibold text-white shadow-lg shadow-primary/25 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
             >
               Book This Package
@@ -501,7 +518,7 @@ export default function LocalTaxi() {
 
         <div className="mt-10 flex justify-center">
           <button
-            onClick={handleBookNow}
+            onClick={() => handleBookNow()}
             className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-8 py-4 font-bold text-white transition-all duration-300 hover:-translate-y-1 hover:bg-slate-800"
           >
             Plan Your Sightseeing Trip
@@ -581,21 +598,28 @@ export default function LocalTaxi() {
 
                 <div className="mt-5 flex flex-col gap-2">
                   <button
-                    onClick={handleBookNow}
+                    onClick={() => handleBookNow(car.name)}
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-50 py-3 text-sm font-bold text-amber-700 transition hover:bg-amber-400 hover:text-slate-900"
                   >
                     Book Now
                     <ArrowRight size={15} />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => handlePayNow(car.name)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary py-3 text-sm font-bold text-white transition hover:bg-blue-700"
-                  >
-                    <CreditCard size={15} />
-                    Pay Now
-                  </button>
+                  {/* Pay Now only when the amount shown here is exactly what is charged */}
+                  {shownFareIsPayable(
+                    fare.rate,
+                    car.name,
+                    activePkg === "10hr-100km" ? "pkg10_100" : "pkg8_80"
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => handlePayNow(car.name)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary py-3 text-sm font-bold text-white transition hover:bg-blue-700"
+                    >
+                      <CreditCard size={15} />
+                      Pay Now {fare.rate}
+                    </button>
+                  )}
 
                   <a
                     href={getWhatsAppLink(car.name)}
@@ -755,7 +779,7 @@ export default function LocalTaxi() {
 
             <div className="mt-8 flex flex-wrap gap-4 border-t border-white/10 pt-8">
               <button
-                onClick={handleBookNow}
+                onClick={() => handleBookNow()}
                 className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-8 py-4 font-bold text-slate-900 shadow-lg transition-all duration-300 hover:-translate-y-1 hover:bg-amber-300"
               >
                 Book Now

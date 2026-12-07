@@ -21,7 +21,7 @@ import {
   Briefcase,
   CreditCard,
 } from "lucide-react";
-import { carIdFromName, localPackageFromLabel } from "../lib/bookingPay";
+import { carIdFromName, localPackageFromLabel, shownFareIsPayable, localFareFor, formatINR } from "../lib/bookingPay";
 import { services } from "../data/servicesData";
 import { useBooking } from "../components/booking/BookingContext";
 import SectionHeading from "../components/ui/SectionHeading";
@@ -479,6 +479,15 @@ const serviceFareConfig: Record<string, ServiceFareConfig> = {
   },
 };
 
+// Single source of truth: Local Taxi prices shown here ARE the prices Pay Now
+// charges (LOCAL_FARES in BookingWizard, mirrored by the server).
+for (const car of serviceFareConfig["local-taxi"].fleet) {
+  for (const tab of serviceFareConfig["local-taxi"].tabs) {
+    const f = localFareFor(car.name, localPackageFromLabel(tab) ?? "pkg8_80");
+    if (f !== null && car.fares[tab]) car.fares[tab].rate = formatINR(f);
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /*  Maps the `:pkg` route segment (used by the header's nested flyout  */
 /*  links, e.g. /services/local-taxi/8hr-80km) to the matching fare    */
@@ -622,15 +631,21 @@ export default function ServiceDetails() {
     ],
   };
 
-  const handleBookNow = () => {
+  const handleBookNow = (carName?: string) => {
     const tab = slug ? serviceToTab[slug as keyof typeof serviceToTab] : undefined;
     if (tab) setTripType(tab);
-    openBooking({ resetTrip: !tab });
+    openBooking({
+      resetTrip: !tab,
+      service: tab,
+      carId: carIdFromName(carName),
+      vehicleName: carName,
+      localPackageId: tab === "Local" ? localPackageFromLabel(activeTab) : undefined,
+    });
   };
 
   // Pay Now is offered where the server prices a fixed fare (Local / Tour types).
   const payTab = slug ? serviceToTab[slug as keyof typeof serviceToTab] : undefined;
-  const showPayNow = payTab === "Local" || payTab === "Tour";
+  const showPayNow = slug === "local-taxi" && payTab === "Local";
 
   const handlePayNow = (carName?: string) => {
     if (!payTab) return;
@@ -709,7 +724,7 @@ export default function ServiceDetails() {
 
               <div className="mt-8 flex flex-wrap gap-4">
                 <button
-                  onClick={handleBookNow}
+                  onClick={() => handleBookNow()}
                   className="inline-flex items-center gap-2 rounded-xl bg-primary px-8 py-4 font-bold text-white shadow-lg transition-all duration-300 hover:-translate-y-1 hover:bg-blue-700"
                 >
                   Book Now
@@ -855,20 +870,20 @@ export default function ServiceDetails() {
 
                   <div className="mt-5 flex flex-col gap-2">
                     <button
-                      onClick={handleBookNow}
+                      onClick={() => handleBookNow(car.name)}
                       className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary/10 py-3 text-sm font-bold text-primary transition hover:bg-primary hover:text-white"
                     >
                       Book Now
                       <ArrowRight size={15} />
                     </button>
 
-                    {showPayNow && (
+                    {showPayNow && shownFareIsPayable(fare.rate, car.name, localPackageFromLabel(activeTab)) && (
                       <button
                         onClick={() => handlePayNow(car.name)}
                         className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary py-3 text-sm font-bold text-white transition hover:bg-blue-700"
                       >
                         <CreditCard size={15} />
-                        Pay Now
+                        Pay Now {fare.rate}
                       </button>
                     )}
 
@@ -909,7 +924,7 @@ export default function ServiceDetails() {
 
           <div className="mt-8 flex flex-wrap gap-4 border-t border-slate-100 pt-8">
             <button
-              onClick={handleBookNow}
+              onClick={() => handleBookNow()}
               className="inline-flex items-center gap-2 rounded-xl bg-primary px-8 py-4 font-bold text-white shadow-lg transition-all duration-300 hover:-translate-y-1 hover:bg-blue-700"
             >
               Book Now

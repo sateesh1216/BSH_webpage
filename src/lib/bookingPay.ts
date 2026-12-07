@@ -19,15 +19,27 @@ import type { BookingPayload, PayNowPayload } from "./api";
 
 export type { CarId, LocalPackageId, TourId };
 
-/** Map any car / vehicle name used across the site to the payment car id. */
+/**
+ * Map any car / vehicle name used across the site to the payment car id.
+ * Returns undefined when the vehicle has no fixed fare on the server
+ * (e.g. Fortuner, plain Innova) - those are Book Now only, never Pay Now,
+ * so a customer can never be charged the wrong car's fare.
+ */
 export function carIdFromName(name?: string | null): CarId | undefined {
   const n = (name ?? "").toLowerCase();
   if (!n) return undefined;
   if (n.includes("crysta")) return "innova_crysta";
   if (n.includes("tempo") || n.includes("traveller") || n.includes("traveler")) return "tempo_traveller";
-  if (n.includes("ertiga") || n.includes("suv") || n.includes("innova")) return "suv";
+  if (n.includes("fortuner")) return undefined;
+  if (n.includes("ertiga") || n.includes("suv")) return "suv";
   if (n.includes("dzire") || n.includes("etios") || n.includes("sedan") || n.includes("swift")) return "sedan";
   return undefined;
+}
+
+/** Fixed local fare (server table) for a car NAME + local package, or null. */
+export function localFareFor(carName?: string | null, pkg: LocalPackageId = "pkg8_80"): number | null {
+  const id = carIdFromName(carName);
+  return id ? LOCAL_FARES[id]?.[pkg] ?? null : null;
 }
 
 /** "8hr-80km" / "8hr - 80km" / "8 Hours" -> "pkg8_80" ; 10hr -> "pkg10_100". */
@@ -59,6 +71,29 @@ export function getFixedFare(
   if (service === "Local") return LOCAL_FARES[carId]?.[localPackageId] ?? null;
   if (service === "Tour") return TOUR_FARES[tourId]?.[carId] ?? null;
   return null;
+}
+
+/** "₹2,400" -> 2400 (null when there is no number). */
+export function rupeesFromText(text?: string | number | null): number | null {
+  if (typeof text === "number") return Number.isFinite(text) ? text : null;
+  const digits = (text ?? "").replace(/[^\d]/g, "");
+  return digits ? Number(digits) : null;
+}
+
+/**
+ * True only when the amount a page DISPLAYS for this car + local package is
+ * exactly what Pay Now will charge (the server fare table). Pay Now buttons
+ * next to a displayed price use this, so the shown amount is the paid amount.
+ */
+export function shownFareIsPayable(
+  shown: string | number | null | undefined,
+  carName: string | undefined,
+  localPackageId: LocalPackageId | undefined
+): boolean {
+  const carId = carIdFromName(carName);
+  const amount = rupeesFromText(shown);
+  if (!carId || !localPackageId || amount === null) return false;
+  return LOCAL_FARES[carId]?.[localPackageId] === amount;
 }
 
 export function formatINR(amount: number | null | undefined) {

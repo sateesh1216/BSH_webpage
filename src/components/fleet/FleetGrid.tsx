@@ -1,6 +1,6 @@
 import { useBooking } from "../booking/BookingContext";
 import { Users, Snowflake, Briefcase, ArrowRight, CreditCard } from "lucide-react";
-import { carIdFromName } from "../../lib/bookingPay";
+import { carIdFromName, localFareFor, formatINR } from "../../lib/bookingPay";
 import SectionHeading from "../ui/SectionHeading";
 import { vehicles } from "../../data/fleetData";
 
@@ -58,50 +58,57 @@ export default function FleetGrid() {
 
                 <p className="mt-4 text-sm leading-relaxed text-slate-500">{description}</p>
 
-                <div className="mt-5 border-t border-slate-100 pt-5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openBooking({
-                        vehicleName: name,
-                        resetTrip: true,
-                      })
-                    }
-                    className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-xl
-                             bg-[linear-gradient(135deg,#EFF5FF,#DCEAFF)]
-                             py-2.5 text-sm font-bold text-primary
-                             ring-1 ring-[#C9DCFF]
-                             shadow-sm transition-all duration-300
-                             hover:bg-none hover:bg-primary
-                             hover:text-white
-                             hover:ring-primary
-                             hover:-translate-y-0.5
-                             hover:shadow-lg hover:shadow-primary/25"
-                  >
-                    Book Now
-                    <ArrowRight
-                      size={16}
-                      className="transition-transform duration-300 group-hover:translate-x-0.5"
-                    />
-                  </button>
+                {(() => {
+                  const carId = carIdFromName(name);
+                  const fare8 = localFareFor(name, "pkg8_80");
+                  return (
+                    <div className="mt-5 border-t border-slate-100 pt-5">
+                      {fare8 !== null && (
+                        <p className="mb-3 flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-500 ring-1 ring-slate-100">
+                          <span>Local 8 hr / 80 km</span>
+                          <span className="text-base font-extrabold text-slate-900">{formatINR(fare8)}</span>
+                        </p>
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openBooking({ vehicleName: name.trim(), resetTrip: true, carId })}
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl
+                                   bg-[linear-gradient(135deg,#EFF5FF,#DCEAFF)]
+                                   py-2.5 text-sm font-bold text-primary
+                                   ring-1 ring-[#C9DCFF]
+                                   shadow-sm transition-all duration-300
+                                   hover:bg-none hover:bg-primary hover:text-white hover:ring-primary
+                                   hover:-translate-y-0.5 hover:shadow-lg hover:shadow-primary/25"
+                        >
+                          Book Now
+                          <ArrowRight size={16} />
+                        </button>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openBooking({
-                        vehicleName: name,
-                        resetTrip: true,
-                        intent: "pay",
-                        service: "Local",
-                        carId: carIdFromName(name),
-                      })
-                    }
-                    className="ml-2 mt-3 inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-primary/25"
-                  >
-                    <CreditCard size={16} />
-                    Pay Now
-                  </button>
-                </div>
+                        {/* Pay Now only for cars that have a fixed server fare */}
+                        {carId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openBooking({
+                                vehicleName: name.trim(),
+                                resetTrip: true,
+                                intent: "pay",
+                                service: "Local",
+                                localPackageId: "pkg8_80",
+                                carId,
+                              })
+                            }
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-primary/25"
+                          >
+                            <CreditCard size={16} />
+                            Pay Now
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               <span className="pointer-events-none absolute inset-0 rounded-3xl ring-1 ring-inset ring-transparent transition-all duration-300 group-hover:ring-primary/10" />
