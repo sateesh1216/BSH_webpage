@@ -15,7 +15,6 @@ import {
   Send,
   Loader2,
   AlertCircle,
-  CheckCircle2,
   ArrowLeftRight,
   Navigation,
   Plane,
