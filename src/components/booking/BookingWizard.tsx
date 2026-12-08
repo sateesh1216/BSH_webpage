@@ -1,4 +1,6 @@
 import { useRef, useState, useEffect, type ElementType } from "react";
+import { quoteAirport, quoteRoute, routeHasFixedRoundFare } from "../../lib/routeFare";
+import type { PayCarId } from "../../data/payFares";
 import {
   Car,
   Navigation,
@@ -26,6 +28,8 @@ import {
   CreditCard,
   Loader2,
   CheckCircle2,
+  Phone,
+  Mail,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { submitEnquiry, startPayNow, type BookingPayload } from "../../lib/api";
@@ -891,18 +895,46 @@ function ConfirmModal({
   const [busy, setBusy] = useState<null | "enquiry" | "pay">(null);
   const [err, setErr] = useState<string | null>(null);
   const [sentRef, setSentRef] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
 
   const canPay = summary.fare !== null;
+  const badName = submitted && contact.name.trim().length < 2;
+  const badPhone = submitted && !cleanIndianMobile(contact.mobile);
+  const badEmail =
+    submitted && contact.email.trim() !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email.trim());
+
+  // lock background scroll + close on Escape
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [busy, onClose]);
 
   function update(field: keyof ContactInfo, value: string) {
     setContact((c) => ({ ...c, [field]: value }));
     if (err) setErr(null);
   }
 
+  function updatePhone(raw: string) {
+    // digits only; drop a pasted +91 / 91 prefix and a leading 0
+    let d = raw.replace(/\D/g, "");
+    if (d.length > 10 && d.startsWith("91")) d = d.slice(2);
+    if (d.length > 10 && d.startsWith("0")) d = d.slice(1);
+    update("mobile", d.slice(0, 10));
+  }
+
   async function run(kind: "enquiry" | "pay") {
     if (busy) return;
     const problem = validateContact(contact);
     if (problem) {
+      setSubmitted(true);
       setErr(problem);
       return;
     }
@@ -925,195 +957,345 @@ function ConfirmModal({
     // so we intentionally keep the button in its "Redirecting..." state.
   }
 
+  const fareText = summary.fare !== null ? formatCurrency(summary.fare) : "On call";
+  const spinner = <Loader2 size={18} className="animate-spin" />;
+
   const shell = (children: React.ReactNode) =>
     createPortal(
-      <div className="fixed inset-0 z-[1000] flex items-end justify-center bg-slate-900/40 p-4 backdrop-blur-sm sm:items-center">
-        <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/70 bg-white/90 p-4 shadow-2xl backdrop-blur-xl sm:max-w-sm sm:p-5">
+      <div
+        className="fixed inset-0 z-[1000] flex items-end justify-center sm:items-center sm:p-6"
+        role="dialog"
+        aria-modal="true"
+        aria-label={summary.title}
+      >
+        <div aria-hidden onClick={() => !busy && onClose()} className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" />
+        <div className="relative flex max-h-[94vh] w-full flex-col overflow-hidden rounded-t-[24px] bg-white shadow-2xl sm:max-h-[90vh] sm:max-w-3xl sm:flex-row sm:rounded-[24px]">
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            disabled={busy !== null}
+            className="absolute right-3 top-3 z-30 grid h-9 w-9 place-items-center rounded-full bg-white text-slate-700 shadow-md ring-1 ring-slate-200 transition hover:bg-slate-100 active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 sm:right-4 sm:top-4"
+          >
+            <X size={17} strokeWidth={2.5} />
+          </button>
           {children}
         </div>
       </div>,
       document.body
     );
 
-  // ---- Success screen after "Send Enquiry" ----
+  const fieldCls = (bad: boolean) =>
+    `flex items-center gap-2.5 rounded-xl border bg-white px-3.5 py-3 transition-colors focus-within:ring-2 ${
+      bad
+        ? "border-red-300 ring-red-100 focus-within:ring-red-200"
+        : "border-slate-200 focus-within:border-blue-400 focus-within:ring-blue-100"
+    }`;
+  const bareInput =
+    "w-full min-w-0 bg-transparent text-[15px] font-medium text-slate-800 outline-none placeholder:font-normal placeholder:text-slate-400";
+
+  // ---- Success screen after "Book Now" ----
   if (sentRef !== null) {
     return shell(
-      <div className="py-4 text-center">
-        <CheckCircle2 size={52} className="mx-auto text-emerald-500" />
-        <h3 className="mt-3 text-lg font-bold text-slate-800">Enquiry Sent!</h3>
+      <div className="flex w-full flex-col items-center overflow-y-auto px-6 py-10 text-center sm:px-10">
+        <div className="grid h-20 w-20 place-items-center rounded-full bg-emerald-500 text-white shadow-xl shadow-emerald-500/30">
+          <Check size={40} strokeWidth={3} />
+        </div>
+        <h3 className="mt-5 text-2xl font-extrabold tracking-tight text-slate-900">Booking request sent!</h3>
+        <p className="mt-1 text-sm text-slate-500">Our team will call you shortly to confirm.</p>
+
         {sentRef && (
-          <p className="mt-1 text-sm text-slate-600">
-            Reference: <span className="font-semibold text-slate-800">{sentRef}</span>
-          </p>
+          <div className="mt-5 rounded-xl border-2 border-dashed border-slate-200 px-6 py-3">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Reference</p>
+            <p className="text-lg font-extrabold tracking-wide text-slate-900">{sentRef}</p>
+          </div>
         )}
-        <p className="mt-2 text-sm text-slate-500">
-          Thank you, {contact.name.trim().split(" ")[0]}. Our team will call you very soon on{" "}
-          <span className="font-medium text-slate-700">{cleanIndianMobile(contact.mobile)}</span> to
-          confirm your booking.
+
+        <p className="mt-4 max-w-xs text-sm text-slate-500">
+          {contact.name.trim().split(" ")[0]}, we will call{" "}
+          <span className="font-bold text-slate-800">{cleanIndianMobile(contact.mobile)}</span>.
         </p>
+
+        <div className="mt-4 w-full max-w-sm divide-y divide-slate-100 rounded-xl bg-slate-50 px-4 py-1 text-left ring-1 ring-slate-200">
+          {summary.rows
+            .filter((r) => r.value && r.value.trim() !== "—")
+            .map((r) => (
+              <div key={r.label} className="flex justify-between gap-3 py-2 text-xs">
+                <span className="text-slate-500">{r.label}</span>
+                <span className="text-right font-semibold text-slate-800">{r.value}</span>
+              </div>
+            ))}
+          <div className="flex justify-between gap-3 py-2 text-xs">
+            <span className="text-slate-500">{summary.fareLabel}</span>
+            <span className="text-right font-bold text-slate-900">
+              {summary.fare !== null ? formatCurrency(summary.fare) : "Confirmed on call"}
+            </span>
+          </div>
+        </div>
+
         <button
           type="button"
           onClick={onClose}
-          className="mt-5 w-full rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-blue-500 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-500/30"
+          className="mt-6 w-full max-w-sm rounded-xl bg-slate-900 py-3.5 text-sm font-bold text-white"
         >
           Done
         </button>
         <button
           type="button"
           onClick={onWhatsApp}
-          className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium text-emerald-600 hover:bg-emerald-50"
+          className="mt-2 flex items-center gap-2 py-2 text-sm font-semibold text-emerald-600"
         >
-          <MessageCircle size={15} /> Also chat on WhatsApp
+          <MessageCircle size={16} /> Also chat on WhatsApp
         </button>
+        <a href={`tel:+${WHATSAPP_NUMBER}`} className="flex items-center gap-2 py-1 text-sm font-semibold text-slate-500">
+          <Headset size={15} /> Need it sooner? Call +91 8886803322
+        </a>
       </div>
     );
   }
 
   return shell(
     <>
-      <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-base font-bold text-slate-800">{summary.title}</h3>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="flex h-7 w-7 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100"
-        >
-          <X size={16} />
-        </button>
-      </div>
+      {/* ===================== SUMMARY PANE ===================== */}
+      <aside className="relative shrink-0 overflow-hidden bg-slate-900 text-white sm:flex sm:w-[290px] sm:flex-col sm:justify-between">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -left-16 -top-16 h-56 w-56 rounded-full bg-blue-500/40 blur-3xl"
+        />
 
-      <div className="space-y-2 rounded-xl bg-slate-50/80 p-3">
-        {summary.rows.map((row) => (
-          <div key={row.label} className="flex items-start justify-between gap-3 text-sm">
-            <span className="shrink-0 text-slate-500">{row.label}</span>
-            <span className="text-right font-medium text-slate-800">{row.value}</span>
+        {/* mobile compact strip */}
+        <div className="relative flex items-center justify-between gap-3 px-5 py-3.5 pr-16 sm:hidden">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">Confirm booking</p>
+            <p className="truncate text-sm font-bold">{summary.title.replace("Confirm ", "")}</p>
           </div>
-        ))}
-      </div>
+          <div className="shrink-0 text-right">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">{summary.fareLabel}</p>
+            <p className="text-xl font-extrabold leading-tight">{fareText}</p>
+          </div>
+        </div>
 
-      <div className="mt-3 flex items-center justify-between rounded-xl border border-blue-200/60 bg-blue-500/10 px-3 py-2.5">
-        <span className="text-sm font-medium text-slate-600">{summary.fareLabel}</span>
-        <span className="text-xl font-bold text-blue-600">
-          {summary.fare !== null ? formatCurrency(summary.fare) : "On call"}
-        </span>
-      </div>
+        {/* desktop full summary */}
+        <div className="relative hidden p-7 sm:block">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">Confirm booking</p>
+          <h3 className="mt-1 text-xl font-extrabold leading-tight tracking-tight">
+            {summary.title.replace("Confirm ", "")}
+          </h3>
+          <dl className="mt-5 space-y-3.5">
+            {summary.rows.map((row) => (
+              <div key={row.label}>
+                <dt className="text-[10px] font-bold uppercase tracking-widest text-white/45">{row.label}</dt>
+                <dd className="mt-0.5 text-sm font-semibold leading-snug text-white">{row.value || "—"}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
 
-      {/* ---- Contact details ---- */}
-      <div className="mt-3 space-y-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Your Details</p>
-        <input
-          type="text"
-          value={contact.name}
-          onChange={(e) => update("name", e.target.value)}
-          placeholder="Full name *"
-          autoComplete="name"
-          maxLength={100}
-          className={inputCls}
-        />
-        <input
-          type="tel"
-          inputMode="numeric"
-          value={contact.mobile}
-          onChange={(e) => update("mobile", e.target.value)}
-          placeholder="Mobile number (10 digits) *"
-          autoComplete="tel"
-          maxLength={15}
-          className={inputCls}
-        />
-        <input
-          type="email"
-          value={contact.email}
-          onChange={(e) => update("email", e.target.value)}
-          placeholder="Email (optional - for payment receipt)"
-          autoComplete="email"
-          className={inputCls}
-        />
-      </div>
+        <div className="relative hidden border-t border-white/10 p-7 sm:block">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">{summary.fareLabel}</p>
+          <p className="mt-1 text-4xl font-extrabold tracking-tight">{fareText}</p>
+          <p className="mt-2 text-[11px] leading-snug text-white/50">
+            {canPay
+              ? "Fixed fare. Tolls, parking & waiting charges (if any) are extra."
+              : "Our team confirms the fare on call before your trip."}
+          </p>
+        </div>
+      </aside>
 
-      <div className="mt-3 rounded-xl border border-slate-200/70 bg-slate-50/60 p-3">
-        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-          Terms &amp; Conditions
-        </p>
-        <ol className="space-y-1 text-[11px] leading-snug text-slate-500">
-          {TERMS_AND_CONDITIONS.map((term, i) => (
-            <li key={term} className="flex gap-1.5">
-              <span className="shrink-0 font-semibold text-slate-400">{i + 1}.</span>
-              <span>{term}</span>
-            </li>
-          ))}
-        </ol>
-      </div>
+      {/* ===================== DETAILS PANE ===================== */}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-8 sm:py-7">
+          <h3 className="text-lg font-extrabold tracking-tight text-slate-900">Your details</h3>
+          <p className="mt-0.5 text-xs text-slate-500">We use these to confirm your booking and send the receipt.</p>
 
-      <p className="mt-3 text-center text-[11px] text-slate-400">
-        {canPay
-          ? "Fixed package fare. Tolls, parking & waiting charges (if any) are extra."
-          : "The fare for this trip is confirmed by our team - send an enquiry and we will call you."}
-      </p>
+          <div className="mt-4 space-y-3">
+            <div>
+              <label className={fieldCls(badName)}>
+                <UserRound size={17} className="shrink-0 text-slate-400" />
+                <input
+                  type="text"
+                  value={contact.name}
+                  onChange={(e) => update("name", e.target.value)}
+                  placeholder="Full name"
+                  autoComplete="name"
+                  maxLength={100}
+                  aria-label="Full name"
+                  aria-invalid={badName}
+                  className={bareInput}
+                />
+              </label>
+              {badName && <p className="mt-1 text-xs font-medium text-red-500">Please enter your full name.</p>}
+            </div>
+            <div>
+              <label className={fieldCls(badPhone)}>
+                <Phone size={17} className="shrink-0 text-slate-400" />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  value={contact.mobile}
+                  onChange={(e) => updatePhone(e.target.value)}
+                  placeholder="10 digit mobile number"
+                  autoComplete="tel-national"
+                  aria-label="Mobile number"
+                  aria-invalid={badPhone}
+                  className={bareInput}
+                />
+              </label>
+              {badPhone && (
+                <p className="mt-1 text-xs font-medium text-red-500">Enter a valid 10-digit mobile number.</p>
+              )}
+            </div>
+            <div>
+              <label className={fieldCls(badEmail)}>
+                <Mail size={17} className="shrink-0 text-slate-400" />
+                <input
+                  type="email"
+                  value={contact.email}
+                  onChange={(e) => update("email", e.target.value)}
+                  placeholder="Email (optional) - for payment receipt"
+                  autoComplete="email"
+                  aria-label="Email"
+                  aria-invalid={badEmail}
+                  className={bareInput}
+                />
+              </label>
+              {badEmail && <p className="mt-1 text-xs font-medium text-red-500">Enter a valid email address.</p>}
+            </div>
+          </div>
 
-      {err && (
-        <p className="mt-3 flex items-start gap-1.5 text-xs font-medium text-red-500">
-          <AlertCircle size={14} className="mt-0.5 shrink-0" /> {err}
-        </p>
-      )}
+          {/* how the options differ */}
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            {canPay && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3">
+                <p className="flex items-center gap-1.5 text-xs font-bold text-blue-700">
+                  <CreditCard size={13} /> Pay Now
+                </p>
+                <p className="mt-0.5 text-[11px] leading-snug text-slate-600">
+                  Pay {fareText} securely online. Your booking is confirmed once the payment succeeds.
+                </p>
+              </div>
+            )}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                <Send size={13} /> Book Now
+              </p>
+              <p className="mt-0.5 text-[11px] leading-snug text-slate-600">
+                No payment now. Our team calls you to confirm your ride{canPay ? "" : " and fare"}.
+              </p>
+            </div>
+          </div>
 
-      {/* ---- Actions ---- */}
-      {canPay && (
-        <button
-          type="button"
-          disabled={busy !== null}
-          onClick={() => run("pay")}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-indigo-600 via-blue-600 to-blue-500 py-3.5 text-base font-semibold text-white shadow-lg shadow-blue-500/30 transition-transform hover:scale-[1.01] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 sm:py-3 sm:text-sm"
-        >
-          {busy === "pay" ? (
-            <>
-              <Loader2 size={16} className="animate-spin" /> Redirecting to payment...
-            </>
-          ) : (
-            <>
-              <CreditCard size={16} /> Pay Now {formatCurrency(summary.fare)}
-            </>
+          {/* mobile: fare note (desktop shows it in the dark pane) */}
+          <p className="mt-3 text-[11px] leading-snug text-slate-400 sm:hidden">
+            {canPay
+              ? "Fixed fare. Tolls, parking & waiting charges (if any) are extra."
+              : "Our team confirms the fare on call before your trip."}
+          </p>
+
+          <details className="group mt-4 rounded-xl border border-slate-200 bg-slate-50/60">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-3.5 py-3 text-xs font-bold text-slate-600">
+              <span className="flex items-center gap-1.5">
+                <ShieldCheck size={14} className="text-slate-400" /> Terms &amp; Conditions
+              </span>
+              <ChevronDown size={15} className="text-slate-400 transition-transform group-open:rotate-180" />
+            </summary>
+            <ol className="space-y-1 px-3.5 pb-3 text-[11px] leading-snug text-slate-500">
+              {TERMS_AND_CONDITIONS.map((term, i) => (
+                <li key={term} className="flex gap-1.5">
+                  <span className="shrink-0 font-semibold text-slate-400">{i + 1}.</span>
+                  <span>{term}</span>
+                </li>
+              ))}
+            </ol>
+          </details>
+        </div>
+
+        {/* ---- Footer actions ---- */}
+        <div className="shrink-0 border-t border-slate-100 bg-white px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-8">
+          {err && (
+            <p className="mb-2.5 flex items-start gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
+              <AlertCircle size={14} className="mt-0.5 shrink-0" /> {err}
+            </p>
           )}
-        </button>
-      )}
 
-      <button
-        type="button"
-        disabled={busy !== null}
-        onClick={() => run("enquiry")}
-        className={
-          canPay
-            ? "mt-2 flex w-full items-center justify-center gap-2 rounded-full border border-blue-300 bg-white py-3 text-sm font-semibold text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
-            : "mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-indigo-600 via-blue-600 to-blue-500 py-3.5 text-base font-semibold text-white shadow-lg shadow-blue-500/30 transition-transform hover:scale-[1.01] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 sm:py-3 sm:text-sm"
-        }
-      >
-        {busy === "enquiry" ? (
-          <>
-            <Loader2 size={16} className="animate-spin" /> Sending...
-          </>
-        ) : (
-          <>
-            <Send size={16} /> Send Enquiry
-          </>
-        )}
-      </button>
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={onClose}
+                className="rounded-xl border border-slate-200 px-5 py-3.5 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Back
+              </button>
+              {canPay ? (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => run("pay")}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 py-3.5 text-[15px] font-extrabold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 active:scale-[0.98] disabled:opacity-60"
+                >
+                  {busy === "pay" ? (
+                    <>
+                      {spinner} Redirecting...
+                    </>
+                  ) : (
+                    <>
+                      <CreditCard size={18} /> Pay Now {fareText}
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => run("enquiry")}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 py-3.5 text-[15px] font-extrabold text-white shadow-lg shadow-blue-600/25 transition hover:bg-blue-700 active:scale-[0.98] disabled:opacity-60"
+                >
+                  {busy === "enquiry" ? (
+                    <>
+                      {spinner} Sending...
+                    </>
+                  ) : (
+                    <>
+                      <Send size={16} /> Book Now
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
 
-      <button
-        type="button"
-        disabled={busy !== null}
-        onClick={onWhatsApp}
-        className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-emerald-500 to-[#25D366] py-3 text-sm font-semibold text-white shadow-lg shadow-emerald-500/30 transition-transform hover:scale-[1.01] active:scale-[0.99] disabled:opacity-60"
-      >
-        <MessageCircle size={16} /> Continue on WhatsApp
-      </button>
-      <button
-        type="button"
-        disabled={busy !== null}
-        onClick={onClose}
-        className="mt-2 w-full rounded-xl py-2.5 text-sm font-medium text-slate-500 hover:bg-slate-50"
-      >
-        Edit Details
-      </button>
+            <div className={`grid gap-2 ${canPay ? "grid-cols-2" : "grid-cols-1"}`}>
+              {canPay && (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => run("enquiry")}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 py-3 text-sm font-bold text-blue-700 transition hover:bg-blue-100 disabled:opacity-60"
+                >
+                  {busy === "enquiry" ? (
+                    <>
+                      {spinner} Sending...
+                    </>
+                  ) : (
+                    <>
+                      <Send size={15} /> Book Now
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={onWhatsApp}
+                className="flex items-center justify-center gap-2 rounded-xl bg-[#25D366] py-3 text-sm font-bold text-white transition-transform active:scale-[0.98] disabled:opacity-60"
+              >
+                <MessageCircle size={16} /> WhatsApp
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
     </>
   );
 }
@@ -1321,6 +1503,12 @@ export default function BookingCard() {
   const localFare: number | null = extraCar ? null : LOCAL_FARES[carId][localPackageId];
   const tourFare: number | null = extraCar ? null : TOUR_FARES[tourId][carId];
 
+  // ---- UNIVERSAL ROUTE FARE: customer types From + To, fixed fare shows if one exists ----
+  const quoteCar = extraCar ? undefined : (carId as PayCarId);
+  const outQuote = quoteRoute({ from: outPickup, to: outDrop, carId: quoteCar, roundTrip: tripType === "round" });
+  const outRouteLabel = routeHasFixedRoundFare(outPickup, outDrop); // route has a round-trip fare (maybe not selected yet)
+  const airQuote = quoteAirport({ other: airportOther, carId: quoteCar });
+
   // ---- Detect admin access via ?admin=1 (see ADMIN ACCESS block above) ----
 useEffect(() => {
   try {
@@ -1409,7 +1597,7 @@ useEffect(() => {
           { label: "Car", value: car.name },
         ],
         fareLabel: "Trip Fare",
-        fare: null, // confirmed on call/WhatsApp
+        fare: outQuote ? outQuote.fare : null, // null => confirmed on call/WhatsApp
       };
     }
     if (activeTab === "airport") {
@@ -1423,7 +1611,7 @@ useEffect(() => {
           { label: "Car", value: car.name },
         ],
         fareLabel: "Airport Fare",
-        fare: null, // confirmed on call/WhatsApp — same as Outstation
+        fare: airQuote ? airQuote.fare : null, // null => confirmed on call/WhatsApp
       };
     }
     return {
@@ -1480,7 +1668,7 @@ useEffect(() => {
         drop_location: outDrop.trim(),
         travel_date: outDate,
         travel_time: outTime,
-        notes: `${tripType === "round" ? "Round Trip" : "One Way"}. Fare to be confirmed on call. Booked from website.`,
+        notes: `${tripType === "round" ? "Round Trip" : "One Way"}. ${outQuote ? `Fare shown on website: ${formatCurrency(outQuote.fare)}.` : "Fare to be confirmed on call."} Booked from website.`,
       };
     }
 
@@ -1492,7 +1680,7 @@ useEffect(() => {
         drop_location: airportDropLabel.trim(),
         travel_date: airportDate,
         travel_time: airportTime,
-        notes: `${airportDirection === "fromAirport" ? "Airport to City" : "City to Airport"}. Fare to be confirmed on call. Booked from website.`,
+        notes: `${airportDirection === "fromAirport" ? "Airport to City" : "City to Airport"}. ${airQuote ? `Fare shown on website: ${formatCurrency(airQuote.fare)}.` : "Fare to be confirmed on call."} Booked from website.`,
       };
     }
 
@@ -1523,6 +1711,8 @@ useEffect(() => {
       let planA: string;
       if (activeTab === "local") planA = localPackageId;
       else if (activeTab === "tour") planA = tourId;
+      else if (activeTab === "outstation" && outQuote) planA = outQuote.planA;
+      else if (activeTab === "airport" && airQuote) planA = airQuote.planA;
       else return { ok: false, message: "Online payment is not available for this trip. Please send an enquiry." };
 
       const res = await startPayNow({
@@ -1830,7 +2020,31 @@ useEffect(() => {
               <StepField index={3} label="Select Car" icon={Car}>
                 <div className="space-y-3">
                   <CarSelect car={car} onChange={setVehicle} />
-                  <OnCallFare />
+                  {outQuote ? (
+                    <div className="space-y-1">
+                      <FareSummary amount={outQuote.fare} />
+                      <p className="px-1 text-[11px] text-slate-500">
+                        Round trip · {outQuote.label}. Tolls, parking &amp; waiting (if any) extra.
+                      </p>
+                    </div>
+                  ) : outRouteLabel && tripType === "oneway" ? (
+                    <div className="rounded-xl border border-blue-200/60 bg-blue-500/10 px-3 py-2.5">
+                      <p className="text-[11px] font-medium text-blue-800">
+                        Fixed fare available for {outRouteLabel} round trip.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setTripType("round")}
+                        className="mt-1 text-xs font-bold text-blue-700 underline"
+                      >
+                        Show round trip fare
+                      </button>
+                    </div>
+                  ) : !outPickup.trim() && !outDrop.trim() ? (
+                    <FareSummary amount={null} note="Enter From & To to see the fare" />
+                  ) : (
+                    <OnCallFare />
+                  )}
                 </div>
               </StepField>
 
@@ -1889,7 +2103,18 @@ useEffect(() => {
               <StepField index={3} label="Select Car" icon={Car}>
                 <div className="space-y-3">
                   <CarSelect car={car} onChange={setVehicle} />
-                  <OnCallFare />
+                  {airQuote ? (
+                    <div className="space-y-1">
+                      <FareSummary amount={airQuote.fare} />
+                      <p className="px-1 text-[11px] text-slate-500">
+                        Fixed one-way fare within Vizag city. Tolls, parking &amp; waiting (if any) extra.
+                      </p>
+                    </div>
+                  ) : !airportOther.trim() ? (
+                    <FareSummary amount={null} note="Enter your location to see the fare" />
+                  ) : (
+                    <OnCallFare />
+                  )}
                 </div>
               </StepField>
 

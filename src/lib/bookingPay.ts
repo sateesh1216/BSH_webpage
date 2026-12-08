@@ -16,13 +16,8 @@ import {
 } from "../components/booking/BookingWizard";
 import type { TabKey } from "../data/bookingConfig";
 import { destinationFare } from "../data/destinationPayFares";
-import {
-  airportFare,
-  findOutstationSlug,
-  homeDestinationFare,
-  isVizagCityPlace,
-  outstationRoundFare,
-} from "../data/payFares";
+import { homeDestinationFare } from "../data/payFares";
+import { quoteAirport, quoteRoute } from "./routeFare";
 import type { BookingPayload, PayNowPayload } from "./api";
 
 export type { CarId, LocalPackageId, TourId };
@@ -86,6 +81,8 @@ export interface PayQuoteInput {
   carId?: CarId;
   localPackageId: LocalPackageId;
   tourId: TourId;
+  /** Outstation pickup text; blank is treated as Vizag. */
+  pickup?: string;
   /** Outstation drop text (free text typed / pre-filled). */
   drop?: string;
   roundTrip?: boolean;
@@ -120,9 +117,8 @@ export function getPayQuote(i: PayQuoteInput): PayQuote | null {
     return fare == null ? null : { fare, planA: i.tourId, vehicle_key };
   }
   if (i.service === "Airport") {
-    if (!isVizagCityPlace(i.airportOther)) return null;
-    const fare = airportFare(i.carId);
-    return fare == null ? null : { fare, planA: "airport_oneway", vehicle_key };
+    const a = quoteAirport({ other: i.airportOther, carId: i.carId });
+    return a ? { fare: a.fare, planA: a.planA, vehicle_key } : null;
   }
   if (i.service === "Outstation") {
     // Home-page destination card (fixed package price)
@@ -130,12 +126,9 @@ export function getPayQuote(i: PayQuoteInput): PayQuote | null {
     if (homeFare !== null && i.fareKey) {
       return { fare: homeFare, planA: `home:${i.fareKey}`, vehicle_key };
     }
-    // Fixed round-trip routes (Araku, Srikakulam, Bobbili ...)
-    if (!i.roundTrip) return null;
-    const slug = findOutstationSlug(i.drop);
-    if (!slug) return null;
-    const fare = outstationRoundFare(slug, i.carId);
-    return fare == null ? null : { fare, planA: `out_round:${slug}`, vehicle_key };
+    // Universal From -> To fixed round-trip fares (either direction)
+    const r = quoteRoute({ from: i.pickup, to: i.drop, carId: i.carId, roundTrip: Boolean(i.roundTrip) });
+    return r ? { fare: r.fare, planA: r.planA, vehicle_key } : null;
   }
   return null;
 }

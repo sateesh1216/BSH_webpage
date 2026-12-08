@@ -34,6 +34,7 @@ import {
   makeBookingId,
   type TabKey,
 } from "../../data/bookingConfig";
+import { routeHasFixedRoundFare } from "../../lib/routeFare";
 import { destinationDisplayPrice } from "../../data/destinationPayFares";
 import { submitEnquiry, startPayNow, ApiError, type BookingPayload } from "../../lib/api";
 import {
@@ -211,7 +212,7 @@ export default function InstantBookingCard({
     (service !== "Outstation" || drop.trim() === (initialDrop ?? "").trim())
       ? preset.destSlug
       : undefined;
-  const quoteInput = { service, localPackageId, tourId, drop, roundTrip, airportOther, fareKey, destSlug };
+  const quoteInput = { service, localPackageId, tourId, pickup, drop, roundTrip, airportOther, fareKey, destSlug };
   const quote = getPayQuote({ ...quoteInput, carId });
   const payable = quote !== null;
   const fare = quote ? quote.fare : null;
@@ -280,7 +281,7 @@ export default function InstantBookingCard({
         service_type: SERVICE_TYPE_LABEL.Local,
         pickup_location: pickup.trim(),
         drop_location: pickup.trim(),
-        notes: `Local package: ${localPkg.label}. Fare shown on website: ${formatINR(fare)}. Booked from website.`,
+        notes: `Local package: ${localPkg.label}. ${shownFare !== null ? `Fare shown on website: ${formatINR(shownFare)}.` : "Fare to be confirmed on call."} Booked from website.`,
       };
     }
     if (service === "Outstation") {
@@ -305,7 +306,7 @@ export default function InstantBookingCard({
       ...base,
       service_type: SERVICE_TYPE_LABEL.Tour,
       tour_package_type: tourPkg.name,
-      notes: `Tour: ${tourPkg.name} (${tourPkg.days}D/${tourPkg.nights}N). Fare shown on website: ${formatINR(fare)}. Booked from website.`,
+      notes: `Tour: ${tourPkg.name} (${tourPkg.days}D/${tourPkg.nights}N). ${shownFare !== null ? `Fare shown on website: ${formatINR(shownFare)}.` : "Fare to be confirmed on call."} Booked from website.`,
     };
   }
 
@@ -399,6 +400,19 @@ export default function InstantBookingCard({
 
   // ---- Success screen after Book Now ----
   if (sentRef !== null) {
+    const recapRows: [string, string][] = [
+      [
+        "Trip",
+        service === "Tour"
+          ? tourPkg.name
+          : service === "Local"
+            ? "Local city trip"
+            : `${service === "Airport" ? airportPickup : pickup} → ${service === "Airport" ? airportDrop : drop}`,
+      ],
+      ["When", date ? `${date}${time ? " · " + formatTime12h(time) : ""}` : ""],
+      ["Ride", car?.name ?? ""],
+      ["Fare", shownFare !== null ? formatINR(shownFare) : "Confirmed on call"],
+    ];
     return (
       <div className="flex flex-1 flex-col items-center justify-center bg-white px-6 py-12 text-center">
         <div className="bk-check grid h-20 w-20 place-items-center rounded-full bg-emerald-500 text-white shadow-xl shadow-emerald-500/30">
@@ -416,6 +430,22 @@ export default function InstantBookingCard({
           {name.trim().split(" ")[0]}, we will call{" "}
           <span className="font-bold text-slate-800">{cleanIndianMobile(phone)}</span>.
         </p>
+        <div className="mt-4 w-full max-w-xs divide-y divide-slate-100 rounded-xl bg-slate-50 px-4 py-1 text-left ring-1 ring-slate-200">
+          {recapRows
+            .filter(([, v]) => v)
+            .map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3 py-2 text-xs">
+                <span className="text-slate-500">{k}</span>
+                <span className="text-right font-semibold text-slate-800">{v}</span>
+              </div>
+            ))}
+        </div>
+        <a
+          href={`tel:+${SUPPORT_PHONE}`}
+          className="mt-3 flex items-center gap-2 py-1 text-sm font-semibold text-slate-600"
+        >
+          <Phone size={15} /> Need it sooner? Call {SUPPORT_PHONE_DISPLAY}
+        </a>
         <button
           type="button"
           onClick={onClose}
@@ -662,6 +692,14 @@ export default function InstantBookingCard({
                         </button>
                       ))}
                     </div>
+                    {!roundTrip && routeHasFixedRoundFare(pickup, drop) && (
+                      <p className="-mt-1 text-xs font-medium text-primary">
+                        Fixed fare available for {routeHasFixedRoundFare(pickup, drop)} round trip.{" "}
+                        <button type="button" onClick={() => setRoundTrip(true)} className="font-bold underline">
+                          Show round trip fare
+                        </button>
+                      </p>
+                    )}
                     <LocationAutocomplete
                       id="instant-pickup"
                       label="Pickup Location"
@@ -866,18 +904,28 @@ export default function InstantBookingCard({
                     className={`w-full min-w-0 bg-transparent font-medium text-slate-800 outline-none placeholder:font-normal placeholder:text-slate-400 ${INPUT_TEXT}`}
                   />
                 </Field>
+                {badName && <p className="-mt-2 text-xs font-medium text-red-500">Please enter your full name.</p>}
                 <Field id="instant-phone" label="Mobile number" icon={Phone} invalid={badPhone}>
                   <input
                     id="instant-phone"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => {
+                      // digits only; drop a pasted +91 / 91 prefix and a leading 0
+                      let d = e.target.value.replace(/\D/g, "");
+                      if (d.length > 10 && d.startsWith("91")) d = d.slice(2);
+                      if (d.length > 10 && d.startsWith("0")) d = d.slice(1);
+                      setPhone(d.slice(0, 10));
+                    }}
                     placeholder="10 digit mobile number"
                     inputMode="numeric"
-                    autoComplete="tel"
-                    maxLength={15}
+                    autoComplete="tel-national"
+                    aria-invalid={badPhone}
                     className={`w-full min-w-0 bg-transparent font-medium text-slate-800 outline-none placeholder:font-normal placeholder:text-slate-400 ${INPUT_TEXT}`}
                   />
                 </Field>
+                {badPhone && (
+                  <p className="-mt-2 text-xs font-medium text-red-500">Enter a valid 10-digit mobile number.</p>
+                )}
                 <Field id="instant-email" label="Email (optional)" icon={Mail} invalid={badEmail}>
                   <input
                     id="instant-email"
@@ -889,6 +937,29 @@ export default function InstantBookingCard({
                     className={`w-full min-w-0 bg-transparent font-medium text-slate-800 outline-none placeholder:font-normal placeholder:text-slate-400 ${INPUT_TEXT}`}
                   />
                 </Field>
+                {badEmail && <p className="-mt-2 text-xs font-medium text-red-500">Enter a valid email address.</p>}
+              </div>
+
+              {/* how the two options differ — removes the "which button?" doubt */}
+              <div className="grid gap-2 sm:grid-cols-2">
+                {payable && fare !== null && (
+                  <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-primary">
+                      <CreditCard size={13} /> Pay Now
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-slate-600">
+                      Pay {formatINR(fare)} securely online. Your booking is confirmed once the payment succeeds.
+                    </p>
+                  </div>
+                )}
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                    <Send size={13} /> Book Now
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-slate-600">
+                    No payment now. Our team calls you to confirm your ride{shownFare === null ? " and fare" : ""}.
+                  </p>
+                </div>
               </div>
 
               {/* compact summary on mobile (desktop has the side pane) */}
@@ -900,6 +971,7 @@ export default function InstantBookingCard({
                   [service === "Tour" ? "Package" : "To", routeTo],
                   ["When", whenLabel],
                   ["Ride", rideLabel],
+                  ["Fare", shownFare !== null ? formatINR(shownFare) : "Confirmed on call"],
                 ].map(([k, v]) => (
                   <div key={k as string} className="flex justify-between gap-3 py-1 text-xs">
                     <span className="text-slate-500">{k}</span>

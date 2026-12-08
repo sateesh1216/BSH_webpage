@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
-import { CheckCircle2, XCircle, Clock, AlertCircle, Loader2, Download, Home, MessageCircle } from "lucide-react";
+import { CheckCircle2, XCircle, Clock, AlertCircle, Loader2, Download, Home, MessageCircle, Phone } from "lucide-react";
 import { getPaymentStatus, type PaymentStatusResult } from "../lib/api";
 
 // The backend redirects here after the gateway (Cashfree / SabPaisa) finishes:
@@ -12,7 +12,7 @@ const WHATSAPP_NUMBER = "918886803322";
 const POLL_EVERY_MS = 3000;
 const MAX_POLLS = 10;
 
-type Outcome = "success" | "pending" | "failed" | "cancelled" | "expired" | "error";
+type Outcome = "success" | "pending" | "delayed" | "failed" | "cancelled" | "expired" | "error";
 
 function toOutcome(raw: string | null | undefined): Outcome {
   const s = String(raw ?? "").trim().toLowerCase();
@@ -38,9 +38,13 @@ const COPY: Record<Outcome, { title: string; text: string }> = {
     title: "Confirming your payment...",
     text: "Please wait a moment while we confirm your payment with the bank. Do not close this page.",
   },
+  delayed: {
+    title: "Still confirming your payment",
+    text: "The bank is taking longer than usual. You do not need to pay again. If the amount was deducted, your booking will be confirmed and our team will contact you. Keep your reference handy.",
+  },
   failed: {
     title: "Payment Failed",
-    text: "Your payment could not be completed and no money has been booked. If an amount was deducted, it will be refunded automatically by your bank.",
+    text: "Your payment could not be completed, so the booking was not confirmed. If an amount was deducted, it is refunded automatically by your bank.",
   },
   cancelled: {
     title: "Payment Cancelled",
@@ -80,9 +84,13 @@ export default function PaymentResultPage() {
         setInfo(data);
         const next = toOutcome(data.status);
         setOutcome(next);
-        if (next === "pending" && polls.current < MAX_POLLS) {
-          polls.current += 1;
-          timer = window.setTimeout(check, POLL_EVERY_MS);
+        if (next === "pending") {
+          if (polls.current < MAX_POLLS) {
+            polls.current += 1;
+            timer = window.setTimeout(check, POLL_EVERY_MS);
+          } else {
+            setOutcome("delayed"); // stop the endless spinner, tell the customer what to do
+          }
         }
       } catch {
         if (cancelled) return;
@@ -105,11 +113,11 @@ export default function PaymentResultPage() {
 
   const copy = COPY[outcome];
   const Icon =
-    outcome === "success" ? CheckCircle2 : outcome === "pending" ? Clock : outcome === "error" ? AlertCircle : XCircle;
+    outcome === "success" ? CheckCircle2 : outcome === "pending" || outcome === "delayed" ? Clock : outcome === "error" ? AlertCircle : XCircle;
   const tone =
     outcome === "success"
       ? "text-emerald-500"
-      : outcome === "pending"
+      : outcome === "pending" || outcome === "delayed"
         ? "text-amber-500"
         : outcome === "error"
           ? "text-orange-500"
@@ -161,7 +169,7 @@ export default function PaymentResultPage() {
             to="/"
             className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-blue-500 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-500/30"
           >
-            <Home size={15} /> {outcome === "success" ? "Back to Home" : "Try Booking Again"}
+            <Home size={15} /> {outcome === "success" || outcome === "delayed" ? "Back to Home" : "Try Booking Again"}
           </Link>
           <a
             href={`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
@@ -172,6 +180,12 @@ export default function PaymentResultPage() {
             className="flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium text-emerald-600 hover:bg-emerald-50"
           >
             <MessageCircle size={15} /> Need help? WhatsApp us
+          </a>
+          <a
+            href={`tel:+${WHATSAPP_NUMBER}`}
+            className="flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100"
+          >
+            <Phone size={15} /> Call us
           </a>
         </div>
       </div>
