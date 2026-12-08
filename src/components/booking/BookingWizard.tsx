@@ -27,7 +27,6 @@ import {
   LogOut,
   CreditCard,
   Loader2,
-  CheckCircle2,
   Phone,
   Mail,
 } from "lucide-react";
@@ -869,9 +868,6 @@ function validateContact(contact: ContactInfo): string | null {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "Please enter a valid email address.";
   return null;
 }
-
-const inputCls =
-  "w-full rounded-lg border border-slate-200 bg-white/80 px-3 py-2 text-sm text-slate-700 outline-none focus:border-blue-400 focus:bg-white";
 
 function ConfirmModal({
   summary,
